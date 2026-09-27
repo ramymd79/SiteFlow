@@ -5,14 +5,10 @@ alwaysApply: true
 
 # SiteFlow
 
-Write the product name as `SiteFlow` in English. Never transliterate it.
-
-SiteFlow is not an ERP. Do not add accounting, HR, payroll, inventory, or native apps unless a completed stage and a decision gate have proven they are needed.
-
-Follow BUILD → TEST → REVIEW → DECIDE → NEXT STEP. Current approved product slice is the full site-advance cycle (capture → supervisor → finance → balances → deficits → export → audit → shared sync). Keep advances as the product center in messaging and primary navigation.
-
-A labeled **founder tour** of existing BOQ / progress / variations / IPC / portal / WhatsApp-sim screens is allowed under a clear “باقي الصورة الكبيرة — للتجربة” group. That tour does not change the product identity and does not authorize Meta WhatsApp automation or competing as a full construction ERP.
-
-WhatsApp is an optional capture layer, not the product. Keep original evidence. AI proposes; a human approves money movements. Multiple open advances for the same person are allowed.
-
-The buyer is the owner or accountant. The first slice is the site petty-cash cycle, not client certificates.
+- Name: always `SiteFlow`, never transliterated.
+- Not an ERP: no accounting, HR, payroll, inventory, or native apps unless a completed stage and a decision gate prove the need.
+- Loop: BUILD → TEST → REVIEW → DECIDE → NEXT STEP.
+- Approved slice: the full site-advance (petty-cash) cycle — capture → supervisor → finance → balances → deficits → export → audit → shared sync. Advances stay the center of messaging and primary navigation.
+- Buyer: owner or accountant. Client certificates are not the first slice.
+- Founder tour of BOQ / progress / variations / IPC / portal / WhatsApp-sim screens is allowed only under the group «باقي الصورة الكبيرة — للتجربة». It does not change product identity, authorize Meta WhatsApp automation, or compete as a construction ERP.
+- WhatsApp is an optional capture layer. Keep original evidence. AI proposes; a human approves money movements. Multiple open advances per person are allowed.
