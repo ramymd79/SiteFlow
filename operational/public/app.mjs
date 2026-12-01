@@ -321,7 +321,7 @@ root.addEventListener('submit',async(event)=>{
   if(action==='join')history.replaceState(null,'','/');
   const url=result?.token?location.origin+(action==='portal'?'/client/':'/join/')+result.token:'';
   flash={url,text:result?.repeated?'الرسالة دي متسجلة قبل كده.':url?'الرابط جاهز. انسخه وابعته للشخص المقصود.':
-   action==='capture'?(input.draft?'المسودة اتحفظت على الخادم.':'المصروف وصل لصندوق المشرف.'):'اتحفظ بنجاح.'};
+   action==='capture'?(result?.status==='draft'?'المسودة اتحفظت على الخادم.':'المصروف وصل لصندوق المشرف.'):'اتحفظ بنجاح.'};
   try{await state();render();}catch{showFlash();}
  }catch(err){fail(err);if(action==='capture')draftStatus('الإرسال ما اتأكدش. جرّب تاني بعد ما تراجع حفظ المسودة.');}
  finally{busy=false;controls.forEach((b)=>b.disabled=false);}

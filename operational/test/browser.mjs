@@ -121,14 +121,56 @@ try {
  assert.deepEqual(await (await accountant.request.get(f.url+(await audio.getAttribute('src')))).body(),Buffer.from(wav.content,'base64'));
  await click(accountant,'اعتماد');await ok(accountant);
 
+ await screen(owner,'البنود والمستخلصات');
+ await owner.locator('summary').filter({hasText:'أضف بند'}).click();
+ const item=owner.locator('form[data-action=item]');
+ await item.locator('[name=project]').selectOption(f.project.id);
+ await fill(item,'name','دهان الشقة');await fill(item,'unit','متر');
+ await fill(item,'quantity','100');await fill(item,'price','200');
+ await click(item,'احفظ البند');await ok(owner);
+ await owner.locator('summary').filter({hasText:'سجّل إنجاز'}).click();
+ const progress=owner.locator('form[data-action=progress]');
+ await progress.locator('[name=item]').selectOption({label:'موقع النور · دهان الشقة'});
+ await fill(progress,'percent','50');await click(progress,'أرسل الإنجاز');await ok(owner);
+ await owner.locator('summary').filter({hasText:'دهان الشقة · 50٪'}).click();
+ await click(owner.locator('form[data-action=approveProgress]'),'اعتماد');await ok(owner);
+ await owner.locator('summary').filter({hasText:'جهّز مسودة مستخلص'}).click();
+ const cert=owner.locator('form[data-action=certificate]');
+ await cert.locator('[name=project]').selectOption(f.project.id);
+ await fill(cert,'retention','100');await click(cert,'جهّز المسودة');await ok(owner);
+ await owner.locator('summary').filter({hasText:'موقع النور · مسودة'}).click();
+ await owner.getByText('9,900.00',{exact:true}).waitFor();
+ await click(owner.locator('form[data-action=approveCertificate]'),'اعتماد');await ok(owner);
+ await owner.locator('summary').filter({hasText:'أضف صورة للمشروع'}).click();
+ const photo=owner.locator('form[data-action=photo]');
+ await photo.locator('[name=project]').selectOption(f.project.id);
+ await fill(photo,'name','صورة موقع مسموحة');
+ await photo.locator('[name=attachment]').setInputFiles({name:png.name,mimeType:png.mime,buffer:Buffer.from(png.content,'base64')});
+ await click(photo,'احفظ الصورة');await ok(owner);
+
+ await screen(owner,'التسجيل من واتساب');
+ const wa=owner.locator('form[data-action=simulator]');
+ await fill(wa,'sender','01011223344');
+ await wa.locator('[name=project]').selectOption(f.project.id);
+ await fill(wa,'description','أجرة نقل من المحاكي');await fill(wa,'amount','80');await fill(wa,'category','مواصلات');
+ await fill(wa,'originalText','دفعت ٨٠ جنيه مواصلات');
+ await wa.getByLabel('مصروف من غير فاتورة').check();await fill(wa,'reason','مواصلات');
+ await click(wa,'سجّل رسالة محاكاة');await ok(owner);
+ await click(supervisor,'حدّث البيانات');
+ await supervisor.getByRole('heading',{name:'أجرة نقل من المحاكي',exact:true}).waitFor();
+
  await screen(owner,'بوابة العميل');
  const portal=owner.locator('section.card').filter({has:owner.getByRole('heading',{name:'موقع النور',exact:true})});
  await portal.getByLabel('اعرض الإنجاز المعتمد').check();
+ await portal.getByLabel('صورة · صورة موقع مسموحة').check();
+ await portal.getByLabel(/مستخلص ·/).check();
  await click(portal,'أصدر رابط خاص');
  const publicUrl=await owner.locator('#flash a').getAttribute('href');
  const external=await browser.newPage();
  await external.goto(publicUrl);
  await external.getByRole('heading',{name:'موقع النور',exact:true}).waitFor();
+ await external.getByRole('heading',{name:'الصور',exact:true}).waitFor();
+ await external.getByRole('heading',{name:'المستخلصات',exact:true}).waitFor();
  assert.equal(await external.getByRole('link',{name:'العهد',exact:true}).count(),0);
  await click(portal,'اقفل الرابط');await ok(owner);
  await external.reload();
@@ -136,7 +178,7 @@ try {
  await external.close();
  assert.deepEqual(errors,[]);
  for(const c of contexts)await c.close();
- console.log('Browser checks passed: owner, engineer on mobile, supervisor, accountant, client; invite, offline draft, image/audio, finance, CSV and revocation.');
+ console.log('Browser checks passed: owner, mobile engineer, supervisor, accountant, client; invite, offline draft, media, finance, CSV, contract, WhatsApp simulator and revocation.');
 } finally {
  await browser?.close();
  await f.close();

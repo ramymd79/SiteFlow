@@ -42,7 +42,11 @@ const rounded = (a, b, denominator) => {
   check(value <= 999_999_999_999n, 'قيمة البند كبيرة.');
   return Number(value);
 };
-const net = (entries, field) => entries.reduce((total, entry) => total + (entry[field] || 0), 0);
+const net = (entries, field) => entries.reduce((total, entry) => {
+  const amount = total + (entry[field] || 0);
+  check(Number.isSafeInteger(amount), 'الإجمالي أكبر من الحد اللي البرنامج يقدر يحسبه بالقرش.');
+  return amount;
+}, 0);
 const sortOldest = (a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id);
 
 export function audit(db, user, action, before, after, target) {
@@ -117,12 +121,13 @@ export function domain(db, user) {
   }
   function fields(input, old = {}) {
     const noReceipt = boolean(input.noReceipt);
+    const funding = input.funding === 'personal' ? 'personal' : 'advance';
     return { amount: decimal(input.amount), description: text(input.description, 400), category: text(input.category, 80),
       vendor: text(input.vendor, 120, false), noReceipt,
       reason: noReceipt ? text(input.reason, 280) : '',
       occurred: date(input.occurred || old.occurred || day()),
-      funding: input.funding === 'personal' ? 'personal' : 'advance',
-      advance: text(input.advance, 100, false) };
+      funding,
+      advance: funding === 'advance' ? text(input.advance, 100, false) : '' };
   }
   function checkEvidence(e) {
     const invoice = e.original?.media?.mime;
