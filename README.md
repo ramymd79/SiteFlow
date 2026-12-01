@@ -1,5 +1,7 @@
 # SiteFlow — Project Starter
 
+دليل نسخة تشغيل الشركات بقاعدة بيانات مشتركة موجود في [تشغيل SiteFlow](operational/README.md). التفاصيل تحت تخص الواجهة التجريبية القديمة.
+
 ## الفكرة في سطر واحد
 منصة بسيطة للمقاولات والتشطيبات تربط الموقع بالحسابات والإدارة:
 **WhatsApp Capture → Supervisor Review → Finance Review → Weekly Close → مستخلصات سريعة → Client Portal**

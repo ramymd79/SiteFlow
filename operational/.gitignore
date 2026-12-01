@@ -1,0 +1,6 @@
+data/
+*.sqlite
+*.sqlite-*
+.env
+test-results/
+playwright-report/
