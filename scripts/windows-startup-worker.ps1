@@ -48,6 +48,27 @@ public static class SiteFlowStartupJob {
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerStatus {
+        public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+        public uint BatteryLifeTime, BatteryFullLifeTime;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetSystemPowerStatus(out PowerStatus status);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint flags);
+
+    public static string RefreshPowerRequest() {
+        const uint Continuous = 0x80000000;
+        const uint SystemRequired = 0x00000001;
+        PowerStatus status;
+        bool known = GetSystemPowerStatus(out status);
+        bool onAC = known && status.ACLineStatus == 1;
+        if (SetThreadExecutionState(Continuous | (onAC ? SystemRequired : 0)) == 0)
+            return "power request unavailable";
+        return onAC ? "prevent idle sleep on AC" : "use normal battery power policy";
+    }
+
     public static void ContainCurrentProcess() {
         IntPtr job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
         if (job == IntPtr.Zero) throw new Win32Exception();
@@ -100,8 +121,15 @@ try {
     if ($Component -eq 'Link') {
         $child.WaitForExit()
     } else {
+        $powerRequest = [SiteFlowStartupJob]::RefreshPowerRequest()
+        Write-StartupLog "Power: $powerRequest."
         $failed = 0
         while (-not $child.WaitForExit(5000)) {
+            $power = [SiteFlowStartupJob]::RefreshPowerRequest()
+            if ($power -ne $powerRequest) {
+                $powerRequest = $power
+                Write-StartupLog "Power: $powerRequest."
+            }
             if (Test-AppHealth) { $failed = 0 }
             else { $failed++ }
             if ($failed -ge 5) { throw 'Backend did not answer five consecutive local health checks.' }
