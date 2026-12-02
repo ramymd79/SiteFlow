@@ -10,6 +10,7 @@ const status=(x)=>names[x+'_status']||names[x]||x;
 const number=new Intl.NumberFormat('en-EG',{minimumFractionDigits:2,maximumFractionDigits:2});
 const money=(c)=>'<bdi class="money">'+number.format((c||0)/100)+'</bdi> جنيه';
 const egp=(c)=>c==null?'':(c/100).toFixed(2);
+const ltr=(value)=>'\u2066'+value+'\u2069';
 const value=(k,v)=>'<input type="hidden" name="'+k+'" value="'+h(v)+'">';
 const input=(k,l,v='',attrs='')=>'<label>'+h(l)+'<input name="'+k+'" value="'+h(v)+'" '+attrs+'></label>';
 const area=(k,l,v='',attrs='')=>'<label class="wide">'+h(l)+'<textarea name="'+k+'" '+attrs+'>'+h(v)+'</textarea></label>';
@@ -99,6 +100,7 @@ function render() {
   (s.capabilities?.preview?'<p class="notice">نسخة تجربة. استخدم بيانات ومرفقات مصطنعة فقط.</p>':'')+
   '<div id="flash" aria-live="polite"></div>'+panels[key]()+'</main></div>';
  showFlash();
+ for(const f of root.querySelectorAll('form'))syncExpenseFields(f);
 }
 function home() {
  const open=s.advances.filter((a)=>a.status==='open'), role=s.user.role;
@@ -111,6 +113,17 @@ function home() {
   ' · تعويضات أو رد مبالغ: '+s.expenses.filter((e)=>e.due).length+'</p><div class="actions">'+link('افتح الإقفال','#close')+link('افتح المراجعة','#review')+'</div>'):'');
 }
 const advanceOptions=(who,p)=>s.advances.filter((a)=>a.status==='open'&&a.person===who&&a.project===p).map((a)=>[a.id,a.name+' · '+number.format(a.balance/100)]);
+function syncExpenseFields(f) {
+ const setVisible=(name,show)=>{
+  const control=f.elements.namedItem(name);
+  const label=control?.closest?.('label');
+  if(label)label.hidden=!show;
+ };
+ const funding=f.elements.namedItem('funding');
+ const receipt=f.elements.namedItem('noReceipt');
+ if(funding)setVisible('advance',funding.value==='advance');
+ if(receipt)setVisible('reason',receipt.checked);
+}
 function expenseFields(e={},includeAdvance=true) {
  return amount(e.amountText??egp(e.amount))+input('description','بيان المصروف',e.description,'required maxlength="400"')+
   input('category','التصنيف',e.category,'required maxlength="80" placeholder="مثل خامات أو مواصلات"')+
@@ -173,7 +186,8 @@ function replaceReceipt(r) {
   note('سبب التصحيح'),btn('احفظ التحصيل البديل')));
 }
 function advances() {
- const create=finance()&&s.projects.length?card('عهدة جديدة',form('advance',project(filter)+select('person','مستلم العهدة',s.users.map((u)=>[u.id,u.name]))+
+ const create=finance()&&s.projects.length?card('عهدة جديدة',form('advance',project(filter)+
+  select('person','مستلم العهدة',custodianOptions(filter),'',filter?'اختار من فريق المشروع':'اختار المشروع الأول')+
   input('name','اسم العهدة','','required')+amount()+check('opening','رصيد افتتاحي لعهدة قديمة')+note('مرجع فريد للتسليم أو الرصيد الافتتاحي'),btn('افتح العهدة'))):'';
  return create+projectFilter()+scoped(s.advances).map((a)=>card(a.name,'<p>'+h(pname(a.project))+' · '+h(uname(a.person))+' · '+badge(status(a.status))+'</p>'+
   '<p>الرصيد '+money(a.balance)+' · تحت المراجعة '+money(a.pending)+'</p>'+detail('تاريخ العهدة',table(['التاريخ','الحركة','تأثير على الرصيد','المرجع'],
@@ -185,14 +199,25 @@ function advances() {
    finance()?detail('إعادة فتح لتصحيح مالي',form('advanceMove',entity(a)+value('type','reopen')+note('سبب إعادة الفتح'),btn('افتح العهدة للتصحيح'))):''))).join('')+
   (s.advances.length?'':card('العهد',empty()));
 }
+function custodianOptions(id) {
+ const members=s.projects.find((p)=>p.id===id)?.members || [];
+ return s.users.filter((u)=>!u.disabled&&members.includes(u.id)).map((u)=>[u.id,u.name]);
+}
 
 const auditNames={capture:'تسجيل',send:'إرسال للمالية',submit:'إرسال للمشرف',save:'حفظ مسودة',return:'إرجاع أو رد',approve:'اعتماد',reject:'رفض',
- correct:'تصحيح',void:'إلغاء',close:'إقفال',invite:'دعوة',join:'إنشاء حساب',members:'تعديل الفريق',project:'إضافة مشروع',advance:'فتح عهدة'};
+ correct:'تصحيح',void:'إلغاء',close:'إقفال',invite:'دعوة',join:'إنشاء حساب',members:'تعديل الفريق',project:'إضافة مشروع',advance:'فتح عهدة',
+ revokeInvite:'إلغاء دعوة',accountStatus:'تغيير حالة حساب',aiSettings:'تغيير إعداد الاقتراحات',passwordReset:'إعادة تعيين كلمة السر',
+ resolveDifference:'معالجة فرق',whatsapp_received:'استلام رسالة واتساب',whatsapp_media:'حالة مرفق واتساب',dismissMessage:'استبعاد رسالة',
+ linkMessage:'ربط رقم بموظف',classifyMessage:'تصنيف رسالة',cancelPending:'إغلاق مصروف معلق',reverseEntry:'عكس قيد',
+ item:'إضافة بند',variation:'طلب تغيير',approveVariation:'قرار تغيير',progress:'تسجيل إنجاز',approveProgress:'قرار إنجاز',
+ certificateDraft:'تجهيز مسودة مستخلص',approveCertificate:'اعتماد مستخلص',rejectCertificate:'رفض مستخلص',
+ photo:'إضافة صورة',portalPublish:'إصدار رابط عميل',portalRevoke:'إلغاء رابط عميل'};
 function auditTable(rows) {
  const fields={description:'البيان',amount:'المبلغ',category:'التصنيف',vendor:'المورد',advance:'العهدة',occurred:'تاريخ المصروف',noReceipt:'من غير فاتورة',
- funding:'طريقة الدفع',status:'الحالة',reason:'السبب',note:'الملاحظة',through:'الإقفال لحد',cash:'أثر العهدة',paid:'التعويض',delta:'الفرق',resolution:'المعالجة'};
+ funding:'طريقة الدفع',status:'الحالة',reason:'السبب',note:'الملاحظة',through:'الإقفال لحد',cash:'أثر العهدة',paid:'التعويض',delta:'الفرق',resolution:'المعالجة',
+ name:'الاسم',client:'العميل',project:'المشروع',role:'الدور',disabled:'الحساب متوقف',enabled:'مفعّل'};
  const display=(k,v)=>v==null?'—':(['amount','cash','paid','delta'].includes(k)?money(v):k==='status'?h(status(v)):k==='advance'?h(s.advances.find((a)=>a.id===v)?.name||v):
-  k==='funding'?h(v==='personal'?'شخصي':'عهدة'):typeof v==='boolean'?(v?'أيوه':'لأ'):h(v));
+  k==='funding'?h(v==='personal'?'شخصي':'عهدة'):k==='project'?h(pname(v)):k==='role'?h(names[v]||v):typeof v==='boolean'?(v?'أيوه':'لأ'):h(v));
  return table(['المستخدم','الوقت','الحركة','التغيير'],rows.map((a)=>[h(a.actorName),h(a.at.slice(0,16).replace('T',' ')),h(auditNames[a.action]||names[a.action]||a.action),
   detail('تفاصيل',table(['الخانة','قبل','بعد'],Object.keys(fields).filter((k)=>a.before?.[k]!==a.after?.[k]).map((k)=>[
    h(fields[k]),display(k,a.before?.[k]),display(k,a.after?.[k])]),'الإجراء محفوظ في السجل.'))]));
@@ -203,7 +228,7 @@ function close() {
  return projectFilter()+countCards([['مصروفات معلقة',queued.length],['فروق مفتوحة',delta.length],['من غير فاتورة',nr.length]])+
   card('النواقص قبل الإقفال',table(['المشروع','المصروف','التاريخ','الحالة'],queued.map((e)=>[h(pname(e.project)),h(e.description),h(e.occurred),badge(status(e.status),true)]))+
   (s.inbox.length?'<p>رسايل للتصنيف: '+s.inbox.length+'</p>':'')+link('افتح المراجعة','#review'))+
-  (delta.length?card('فروق الجرد',delta.map((d)=>detail(pname(d.project)+' · '+egp(d.delta)+' جنيه',
+  (delta.length?card('فروق الجرد',delta.map((d)=>detail(pname(d.project)+' · '+ltr(egp(d.delta))+' جنيه',
    '<p>المتوقع '+money(d.expected)+' · الموجود '+money(d.counted)+' · '+h(d.note)+'</p>'+
    form('resolveDifference',entity(d)+select('type','المعالجة',[['explained','فسّر الفرق بدون حركة فلوس'],['adjust','سجّل أثر الفرق على العهدة']],'explained','')+
    note('سبب المعالجة'),btn('احفظ المعالجة')))).join('')):'')+
@@ -258,7 +283,7 @@ function contracts() {
    input('quantity','الكمية','','inputmode="decimal" required')+note('سبب التغيير'),btn('أرسل التغيير'))):'')+
    scoped(s.progress).map((p)=>detail((s.items.find((i)=>i.id===p.item)?.name||'بند')+' · '+p.percent/100+'٪ · '+status(p.status),
     '<p>'+h(p.note)+'</p>'+(finance()&&p.status==='pending'?decision('approveProgress',p):''))).join('')+
-   scoped(s.variations).map((v)=>detail('تغيير '+v.quantity/1000+' · '+status(v.status),'<p>'+h(v.note)+'</p>'+
+   scoped(s.variations).map((v)=>detail('تغيير '+ltr(String(v.quantity/1000))+' · '+status(v.status),'<p>'+h(v.note)+'</p>'+
     (finance()&&v.status==='pending'?decision('approveVariation',v):''))).join('')+
    (edit&&s.projects.length?detail('أضف صورة للمشروع',form('photo',project(filter)+input('name','وصف الصورة','','required')+
    attachment('image/jpeg,image/png,image/webp'),btn('احفظ الصورة'))):''))+
@@ -327,13 +352,21 @@ async function remember(f,file=f.elements.attachment.files[0]||draft?.file) {
  try{await saveDraft(draft);draftStatus('المسودة محفوظة على الجهاز.');}
  catch(error){draftStatus('تعذّر حفظ المسودة على الجهاز. سيب الصفحة مفتوحة وجرب تاني.');throw error;}
 }
-function fail(error) {
+function fail(error,form) {
  if(error.status===401&&s) {
   if(recording?.recorder.state==='recording')recording.recorder.stop();
   s=null;activeUser='';draft=null;captureId=crypto.randomUUID();
   flash={text:'جلسة الدخول انتهت. ادخل تاني عشان تكمل.',error:true};render();return;
  }
- alertUser(['TypeError','TimeoutError','AbortError'].includes(error.name)?'الاتصال مش متاح دلوقتي. جرّب تاني لما يرجع النت.':error.message,true);
+ const text=['TypeError','TimeoutError','AbortError'].includes(error.name)?'الاتصال مش متاح دلوقتي. جرّب تاني لما يرجع النت.':error.message;
+ alertUser(text,true);
+ if(!form?.isConnected)return;
+ const alert=document.createElement('p');
+ alert.className='notice error form-error';
+ alert.tabIndex=-1;
+ alert.textContent=text;
+ form.querySelector('.actions').before(alert);
+ alert.focus();
 }
 root.addEventListener('submit',async(event)=>{
  const f=event.target.closest('form[data-action]');if(!f)return;
@@ -345,6 +378,7 @@ root.addEventListener('submit',async(event)=>{
   action==='accountStatus'&&input.disabled==='on' || action==='portal'&&input.revoke==='on' ||
   action==='advanceMove'&&['settle','reopen'].includes(input.type);
  if(confirmAction&&!confirm('تأكد من التفاصيل. تنفّذ الإجراء دلوقتي؟'))return;
+ f.querySelector('.form-error')?.remove();
  busy=true;flash={text:'جاري الحفظ…'};showFlash();controls.forEach((b)=>b.disabled=true);
  try{
   if(action==='capture'){
@@ -366,7 +400,7 @@ root.addEventListener('submit',async(event)=>{
    result?.repeated?'الرسالة دي متسجلة قبل كده.':url?'الرابط جاهز. انسخه وابعته للشخص المقصود.':
    action==='capture'?(result?.status==='draft'?'المسودة اتحفظت على الخادم.':'المصروف وصل لصندوق المشرف.'):'اتحفظ بنجاح.'};
   try{await state();render();}catch{showFlash();}
- }catch(err){fail(err);if(action==='capture')draftStatus('الإرسال ما اتأكدش. جرّب تاني بعد ما تراجع حفظ المسودة.');}
+ }catch(err){fail(err,f);if(action==='capture')draftStatus('الإرسال ما اتأكدش. جرّب تاني بعد ما تراجع حفظ المسودة.');}
  finally{busy=false;controls.forEach((b)=>b.disabled=false);}
 });
 root.addEventListener('input',(event)=>{
@@ -376,7 +410,14 @@ root.addEventListener('input',(event)=>{
 root.addEventListener('change',(event)=>{
  const el=event.target;
  if(el.name==='filter'){filter=el.value;render();return;}
- const f=el.closest('form[data-action=capture]');if(!f)return;
+ const f=el.closest('form[data-action]');if(!f)return;
+ if(el.name==='funding'||el.name==='noReceipt')syncExpenseFields(f);
+ if(f.dataset.action==='advance'&&el.name==='project') {
+  const choices=custodianOptions(el.value);
+  const hint=!el.value?'اختار المشروع الأول':choices.length?'اختار من فريق المشروع':'ضيف عضو للمشروع الأول';
+  f.elements.person.innerHTML='<option value="">'+hint+'</option>'+choices.map(([id,name])=>'<option value="'+h(id)+'">'+h(name)+'</option>').join('');
+ }
+ if(f.dataset.action!=='capture')return;
  if(el.name==='project'){
   f.elements.advance.innerHTML='<option value="">اقترح الأقدم تلقائيًا</option>'+advanceOptions(s.user.id,el.value).map(([id,l])=>'<option value="'+h(id)+'">'+h(l)+'</option>').join('');
   f.elements.advance.value=s.advances.find((a)=>a.project===el.value&&a.person===s.user.id&&a.status==='open'&&a.balance>0)?.id||'';

@@ -8,7 +8,9 @@ const browserType=playwright[process.env.SITEFLOW_ENGINE || 'chromium'];
 const f=await fixture();
 let browser;
 try {
- browser=await browserType.launch({headless:true,executablePath:process.env.SITEFLOW_BROWSER});
+ const chromium=browserType.name()==='chromium';
+ browser=await browserType.launch({headless:true,executablePath:process.env.SITEFLOW_BROWSER,
+  ...(chromium?{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}:{})});
  const contexts=[],errors=[];
  const open=async(role,mobile=false)=>{
   const context=await browser.newContext(mobile?{viewport:{width:typeof mobile==='number'?mobile:390,height:844},
@@ -57,6 +59,7 @@ try {
  const announce=async(name,sum)=>{
   const a=accountant.locator('form[data-action=advance]');
   await a.locator('[name=project]').selectOption(f.project.id);
+  assert.ok(!(await a.locator('[name=person] option').allTextContents()).includes('صاحب الشركة'));
   await a.locator('[name=person]').selectOption(f.engineer.id);
   await fill(a,'name',name);await fill(a,'amount',sum);await fill(a,'note','إيصال عهدة '+name);
   await click(a,'افتح العهدة');await ok(accountant);
@@ -65,6 +68,7 @@ try {
  const tech=await open('engineer',true), engineer=tech.page;
  await screen(engineer,'سجّل مصروف');
  const capture=engineer.locator('form[data-action=capture]');
+ assert.equal(await capture.locator('[name=reason]').isVisible(),false);
  assert.match(await capture.locator('[name=advance] option:checked').textContent(),/عهدة قديمة/);
  await capture.locator('[name=advance]').selectOption({label:'عهدة ثانية · 500.00'});
  await tech.context.setOffline(true);
@@ -108,7 +112,9 @@ try {
  await fill(capture,'description','تسجيل عامل يومية');
  await fill(capture,'category','مصنعية');
  await capture.locator('[name=funding]').selectOption('personal');
+ assert.equal(await capture.locator('[name=advance]').isVisible(),false);
  await capture.getByLabel('مصروف من غير فاتورة').check();
+ assert.equal(await capture.locator('[name=reason]').isVisible(),true);
  await fill(capture,'reason','عامل يومية');
  await capture.locator('[name=attachment]').setInputFiles({name:wav.name,mimeType:wav.mime,buffer:Buffer.from(wav.content,'base64')});
  await click(capture,'حفظ على الخادم');
@@ -123,6 +129,14 @@ try {
  await audio.waitFor();
  assert.deepEqual(await (await accountant.request.get(f.url+(await audio.getAttribute('src')))).body(),Buffer.from(wav.content,'base64'));
  await click(accountant,'اعتماد');await ok(accountant);
+ if(chromium){
+  await tech.context.grantPermissions(['microphone'],{origin:f.url});
+  await screen(engineer,'سجّل مصروف');
+  await click(capture,'ابدأ تسجيل صوت');
+  await capture.getByRole('button',{name:'وقف التسجيل',exact:true}).waitFor();
+  await click(capture,'وقف التسجيل');
+  await capture.locator('#file-state').getByText(/تسجيل-المصروف\.(webm|mp4|ogg)/).waitFor();
+ }
 
  await screen(owner,'البنود والمستخلصات');
  await owner.locator('summary').filter({hasText:'أضف بند'}).click();
@@ -179,10 +193,46 @@ try {
  await external.reload();
  await external.getByRole('heading',{name:'رابط المشروع غير متاح'}).waitFor();
  await external.close();
+
+ await screen(accountant,'العهد');
+ const checked=accountant.locator('section.card').filter({has:accountant.getByRole('heading',{name:'عهدة ثانية',exact:true})});
+ await checked.getByText('جرد وتسجيل فرق',{exact:true}).click();
+ const difference=checked.locator('form[data-action=difference]');
+ await fill(difference,'counted','290');await fill(difference,'note','جرد العهدة');
+ await click(difference,'سجّل الفرق');await ok(accountant);
+ await screen(accountant,'إقفال وتقارير');
+ const differences=accountant.locator('section.card').filter({has:accountant.getByRole('heading',{name:'فروق الجرد',exact:true})});
+ await differences.locator('summary').first().click();
+ const resolve=accountant.locator('form[data-action=resolveDifference]');
+ await resolve.locator('[name=type]').selectOption('adjust');await fill(resolve,'note','معالجة الجرد');
+ await click(resolve,'احفظ المعالجة');await ok(accountant);
+ await screen(accountant,'العهد');
+ await checked.getByText('290.00',{exact:true}).waitFor();
+ await screen(accountant,'إقفال وتقارير');
+ await accountant.getByText('سجّل تحصيل من عميل',{exact:true}).click();
+ const receipt=accountant.locator('form[data-action=receipt]').first();
+ await receipt.locator('[name=project]').selectOption(f.project.id);
+ await fill(receipt,'amount','1000');await fill(receipt,'note','دفعة عميل للاختبار');
+ await click(receipt,'احفظ التحصيل');await ok(accountant);
+ await accountant.getByText('حركات التحصيل السابقة',{exact:true}).click();
+ const cashRow=accountant.getByRole('row').filter({hasText:'دفعة عميل للاختبار'});
+ await cashRow.getByText('عكس القيد',{exact:true}).click();
+ const reverse=cashRow.locator('form[data-action=reverseEntry]');
+ await fill(reverse,'note','القيمة كانت أقل');await click(reverse,'سجّل عكس القيد');await ok(accountant);
+ await accountant.getByText('حركات التحصيل السابقة',{exact:true}).click();
+ await cashRow.getByText('سجّل تحصيل بديل بنفس المرجع',{exact:true}).click();
+ const replacement=cashRow.locator('form[data-action=receipt]');
+ await fill(replacement,'amount','850.25');await fill(replacement,'note','المبلغ الصحيح');
+ await click(replacement,'احفظ التحصيل البديل');await ok(accountant);
+ await accountant.locator('section.card').filter({has:accountant.getByRole('heading',{name:'صرف وتحصيل المشروعات',exact:true})})
+  .locator('table').first().getByText('850.25',{exact:true}).waitFor();
  const compact=(await open('owner',320)).page;
  for(const section of ['العهد','المراجعة','إقفال وتقارير','المشاريع والفريق','البنود والمستخلصات','بوابة العميل','التسجيل من واتساب','سجل المراجعة']){
   await screen(compact,section);
   assert.equal(await compact.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,section+' overflows the page');
+  assert.ok(await compact.locator('nav a').evaluateAll((links)=>links.every((link)=>{
+   const rect=link.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth;
+  })),section+' clips the navigation');
   assert.equal(await compact.evaluate(()=>document.documentElement.dir),'rtl');
  }
  assert.deepEqual(errors,[]);
