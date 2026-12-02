@@ -13,6 +13,9 @@ const staticFiles = new Map([
   ['/app.mjs',['app.mjs','text/javascript; charset=utf-8']],
   ['/style.css',['style.css','text/css; charset=utf-8']],
   ['/icon.svg',['icon.svg','image/svg+xml']],
+  ['/fonts/ibm-plex-sans-arabic-regular.woff2',['fonts/ibm-plex-sans-arabic-regular.woff2','font/woff2']],
+  ['/fonts/ibm-plex-sans-arabic-medium.woff2',['fonts/ibm-plex-sans-arabic-medium.woff2','font/woff2']],
+  ['/fonts/ibm-plex-sans-arabic-semibold.woff2',['fonts/ibm-plex-sans-arabic-semibold.woff2','font/woff2']],
 ]);
 const sessionAge = 12 * 3600;
 function clientIP(req, env) {
@@ -24,7 +27,7 @@ function clientIP(req, env) {
 const baseHeaders = {
   'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY',
   'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex, nofollow',
-  'Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; connect-src 'self'"
+  'Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'"
 };
 function respond(res,status,type,data,extra={}) {
   res.writeHead(status,{ ...baseHeaders, 'Content-Type':type,...extra });
