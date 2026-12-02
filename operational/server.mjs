@@ -242,7 +242,14 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
         const row=db.get("SELECT id FROM records WHERE company=? AND kind='audit' ORDER BY rowid DESC LIMIT 1",user.company);
         return json(res,200,{revision:row?.id || ''});
       }
-      if (method==='GET' && route==='/api/state') return json(res,200,db.transaction(()=>app.snapshot(),false));
+      if (method==='GET' && route==='/api/state') {
+        const state=db.transaction(()=>app.snapshot(),false);
+        return json(res,200,{...state,capabilities:{
+          preview:env.SITEFLOW_PREVIEW==='true',
+          whatsapp:config?.META_COMPANY_ID===user.company,
+          externalSuggestions:!!(env.OPENAI_API_KEY && env.OPENAI_EXPENSE_MODEL),
+        }});
+      }
       if (method==='GET' && route.startsWith('/api/media/')) return downloadMedia(res,app.authorizedMedia(route.slice(11)));
       if (method==='GET' && route.startsWith('/api/export/')) {
         check(['owner','finance'].includes(user.role),'التصدير متاح للمالك والحسابات.',403);

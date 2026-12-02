@@ -95,7 +95,9 @@ function render() {
  root.innerHTML='<a class="skip" href="#main" data-tool="skip">روح للمحتوى</a><div class="shell"><aside class="sidebar"><div class="line"><bdi class="brand">SiteFlow</bdi>'+tool('خروج','logout')+
   '</div><small>'+h(s.company)+' · '+h(names[s.user.role])+'</small><nav aria-label="أقسام البرنامج">'+tabs().map((k)=>'<a href="#'+k+'"'+
   (k===key?' aria-current="page"':'')+'>'+screens[k]+'</a>').join('')+'</nav></aside><main id="main" tabindex="-1" class="workspace"><header class="topbar"><div><p class="muted">'+
-  h(s.company)+' · '+h(s.user.name)+'</p><h1 tabindex="-1">'+screens[key]+'</h1></div>'+tool('حدّث البيانات','refresh')+'</header><div id="flash" aria-live="polite"></div>'+panels[key]()+'</main></div>';
+  h(s.company)+' · '+h(s.user.name)+'</p><h1 tabindex="-1">'+screens[key]+'</h1></div>'+tool('حدّث البيانات','refresh')+'</header>'+
+  (s.capabilities?.preview?'<p class="notice">نسخة تجربة. استخدم بيانات ومرفقات مصطنعة فقط.</p>':'')+
+  '<div id="flash" aria-live="polite"></div>'+panels[key]()+'</main></div>';
  showFlash();
 }
 function home() {
@@ -125,7 +127,7 @@ function capture() {
   '<p id="draft-state" role="status">'+(draft?'مسودة مسترجعة من الجهاز.':'')+'</p>'+
   form('capture',value('id',captureId)+project(p)+expenseFields({...d,project:p,amountText:d.amount,advance:d.advance||suggested})+
   orig(d.originalText)+attachment()+'<div class="wide">'+tool('ابدأ تسجيل صوت','record')+' <small id="file-state">'+h(draft?.file?.name||'')+'</small></div>'+
-  (s.aiEnabled?check('consent','أوافق على إرسال الدليل لخدمة الاقتراح عند الطلب',!!d.consent):''),
+  (s.aiEnabled&&s.capabilities?.externalSuggestions?check('consent','أوافق على إرسال الدليل لخدمة الاقتراح عند الطلب',!!d.consent):''),
   btn('إرسال للمشرف','','intent','submit')+btn('حفظ على الخادم','secondary','intent','draft')+tool('احفظ على الجهاز','draft')+tool('اقترح البيانات','proposal')+tool('مسودة جديدة','clear')));
 }
 function reviewCard(e) {
@@ -232,8 +234,10 @@ function company() {
     '<div class="wide checks">'+s.projects.map((p)=>check('projects[]',p.name,false,p.id)).join('')+'</div>',btn('أنشئ رابط الدعوة'))):'')+
    (s.invitations.length?detail('دعوات لسه ما اتفعّلتش',table(['الاسم','البريد','الدور','التحكم'],s.invitations.map((i)=>[
     h(i.name),h(i.email),h(names[i.role]),form('revokeInvite',value('id',i.id),btn('الغي الدعوة','danger'))]))):''))+
-  (owner()?card('اقتراحات المصروف','<p class="muted">لو خدمة الذكاء متفعلة على الخادم، اختيارك يسمح للفريق يطلب اقتراح بإذن صاحب التسجيل. مسار الإدخال اليدوي متاح دايمًا.</p>'+
-   form('aiSettings',check('enabled','السماح باقتراحات الخدمة الخارجية',s.aiEnabled),btn('احفظ إعداد الاقتراحات'))):'');
+  (owner()?card('اقتراحات المصروف',s.capabilities?.externalSuggestions?
+    '<p class="muted">الفريق يقدر يطلب اقتراح بإذن صاحب التسجيل.</p>'+
+    form('aiSettings',check('enabled','السماح باقتراحات الخدمة الخارجية',s.aiEnabled),btn('احفظ إعداد الاقتراحات')):
+    '<p class="muted">اقتراح النص متاح. اقتراح الصورة والصوت يظهر لما خدمة الذكاء تتفعّل على الخادم.</p>'):'');
 }
 function certificate(c) {
  return table(['البند','الإنجاز','السابق','التراكمي','الحالي'],c.rows.map((r)=>[h(r.name),h(r.percent/100)+'٪',money(r.previous),money(r.cumulative),money(r.current)]))+
@@ -279,11 +283,13 @@ function whatsapp() {
   note('سبب الربط أو الاستبعاد'),btn('اربط الرقم')+btn('استبعد من المراجعة','danger','dismiss','on')):empty('مستني المالك يتأكد من رقم المرسل.');
  const download=(m)=>form('retryWhatsApp',value('id',m.id),btn('حمّل المرفق الأصلي','secondary'));
  const dismiss=(m)=>detail('استبعد رسالة بسبب',form('dismissMessage',entity(m)+note('سبب الاستبعاد'),btn('استبعد الرسالة','danger')));
- return card('رسايل واتساب للتصنيف',s.inbox.map((m)=>detail(uname(m.person)+' · '+m.created.slice(0,10),'<p>'+h(m.text)+'</p>'+media(m.media)+
+ const inbox=s.inbox.map((m)=>detail(uname(m.person)+' · '+m.created.slice(0,10),'<p>'+h(m.text)+'</p>'+media(m.media)+
   (m.status==='unlinked'?'<p>رقم غير مربوط · <bdi>'+h(m.sender)+'</bdi></p>'+unlinked(m):
   m.mediaId&&!m.media?'<p class="notice">'+(m.mediaStatus==='failed'?'آخر محاولة لتحميل الأصل ما نجحتش.':'المرفق لسه مستني التحميل.')+'</p>'+download(m)+dismiss(m):
   form('classifyMessage',entity(m)+project(m.project,s.projects.filter((p)=>p.members.includes(m.person)).map((p)=>[p.id,p.name]))+
-   expenseFields({description:m.text.slice(0,400)},false),btn('أرسل للمشرف'))+dismiss(m)))).join('')||empty())+
+   expenseFields({description:m.text.slice(0,400)},false),btn('أرسل للمشرف'))+dismiss(m)))).join('');
+ return card('رسايل واتساب للتصنيف',
+  (s.capabilities?.whatsapp?'':'<p class="muted">ربط واتساب الحقيقي لسه غير مفعّل. المحاكي متاح للمالك.</p>')+(inbox||empty()))+
   (owner()?card('محاكي واتساب','<p class="muted">الرسالة التجريبية بتروح لصندوق المشرف. استخدم موبايل مهندس مربوط بالشركة.</p>'+
    form('simulator',input('external','معرّف الرسالة',crypto.randomUUID(),'required')+input('sender','موبايل المرسل','','required inputmode="tel" dir="ltr"')+
     project()+expenseFields({},false)+orig()+attachment(),btn('سجّل رسالة محاكاة'))):'');
@@ -424,8 +430,11 @@ root.addEventListener('click',async(event)=>{
   if(op==='proposal'){
    button.disabled=true;
    const consent=f.elements.consent?.checked===true;
-   const result=await api('/api/proposal',{originalText:f.elements.originalText.value,
-    file:consent?await encode(f.elements.attachment.files[0]||draft?.file):undefined,consent});
+   const originalText=f.elements.originalText.value.trim();
+   const file=consent?await encode(f.elements.attachment.files[0]||draft?.file):undefined;
+   if(!originalText&&!file){alertUser('اكتب نص الدليل عشان تطلب اقتراح. تقدر تكمل التسجيل يدوي.');return;}
+   const result=await api('/api/proposal',{originalText,file,consent});
+   if(!['amount','description','category'].some((k)=>result[k])){alertUser('مفيش اقتراح واضح من الدليل. كمّل البيانات يدوي.');return;}
    for(const k of ['amount','description','category'])if(result[k])f.elements[k].value=result[k];
    alertUser('البيانات ظهرت كاقتراح. راجعها قبل الإرسال.');
    await remember(f);
