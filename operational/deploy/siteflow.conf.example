@@ -1,0 +1,2 @@
+SITEFLOW_ORIGIN=https://siteflow.example.com
+SITEFLOW_TRUST_LOCAL_PROXY=true

@@ -42,6 +42,21 @@ const rounded = (a, b, denominator) => {
   check(value <= 999_999_999_999n, 'قيمة البند كبيرة.');
   return Number(value);
 };
+const earned = (qty, price, percent) => {
+  const value=(BigInt(qty)*BigInt(price)*BigInt(percent)+5_000_000n)/10_000_000n;
+  check(value<=999_999_999_999n,'قيمة البند كبيرة.');
+  return Number(value);
+};
+const normalizedRef=(ref)=>ref.normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+function group(items,key) {
+  const result=new Map();
+  for(const item of items) {
+    const id=item[key];
+    if(result.has(id))result.get(id).push(item);
+    else result.set(id,[item]);
+  }
+  return result;
+}
 const net = (entries, field) => entries.reduce((total, entry) => {
   const amount = total + (entry[field] || 0);
   check(Number.isSafeInteger(amount), 'الإجمالي أكبر من الحد اللي البرنامج يقدر يحسبه بالقرش.');
@@ -66,7 +81,8 @@ export function createInvitation(db, company, data) {
 }
 
 function accounts(db, company) {
-  return db.all('SELECT id,name,email,role,phone FROM users WHERE company=? ORDER BY name', company);
+  return db.all('SELECT id,name,email,role,phone FROM users WHERE company=? ORDER BY name', company)
+    .map((user)=>({...user,disabled:!db.userEnabled(company,user.id)}));
 }
 
 export function domain(db, user) {
@@ -130,8 +146,8 @@ export function domain(db, user) {
       advance: funding === 'advance' ? text(input.advance, 100, false) : '' };
   }
   function checkEvidence(e) {
-    const invoice = e.original?.media?.mime;
-    check(e.noReceipt || invoice?.startsWith('image/') || invoice === 'application/pdf',
+    const invoice=[e.original?.media,...(e.supplements || []).map((v)=>v.media)].some((v)=>v?.mime.startsWith('image/') || v?.mime==='application/pdf');
+    check(e.noReceipt || invoice,
       'ارفق صورة الفاتورة أو ملفها، أو علّم المصروف إنه من غير فاتورة واكتب السبب.');
     if (e.funding === 'advance' && e.advance) openAdvance(e.advance, e.project, e.person);
   }
@@ -172,21 +188,37 @@ export function domain(db, user) {
     if (seen) return { id: seen.expense, repeated: true };
     const sender = phoneNumber(input.sender);
     const owner = sender && db.get('SELECT id,company,name,role FROM users WHERE company=? AND phone=?', c, sender);
-    const engineer = owner?.role === 'engineer' ? owner : null;
+    const engineer = owner?.role === 'engineer' && db.userEnabled(c,owner.id) ? owner : null;
     const eligible = engineer ? list('project').filter((p) => p.members.includes(engineer.id)) : [];
     const p = input.project || (eligible.length === 1 ? eligible[0].id : '');
     if (source === 'whatsapp') {
-      const media = file && db.saveMedia(c, file);
+      const mediaId=text(input.externalMedia,64,false);
+      const mediaType=mediaId ? text(input.mediaType,12) : '';
+      check(!mediaId || (/^\d+$/.test(mediaId) && ['image','audio'].includes(mediaType)),'بيانات مرفق واتساب ناقصة.',422);
+      check(engineer || list('inbox').filter((m)=>m.status==='unlinked').length < 100,
+        'صندوق الأرقام غير المعروفة ممتلئ. راجعه قبل استقبال رسائل جديدة.',429);
       const message = add('inbox', { sender, person: engineer?.id || '', project: p || '', text: text(input.originalText, 6000, false),
-        media: media || null, external, received:day(), status: engineer ? 'new' : 'unlinked' }, digest);
+        media:null,mediaId,mediaType,mediaStatus:mediaId?'pending':'none',external, received:day(), status: engineer ? 'new' : 'unlinked' }, digest);
       add('message', { expense: message.id, sender, source }, digest);
-      log('whatsapp_received', null, message);
+      log('whatsapp_received',null,{id:message.id,status:message.status,mediaStatus:message.mediaStatus});
       return { id: message.id };
     }
     check(engineer, 'رقم المرسل مش مربوط بمهندس في الشركة.', 422);
     const e = newExpense({ ...input, project: p, id: digest }, file, source, engineer, external);
     add('message', { expense: e.id, sender, source }, digest);
     return e;
+  }
+  function whatsappMedia(id,file) {
+    const m=get('inbox',id);
+    if(m.status!=='new' || m.media || !m.mediaId)return m;
+    const moved=change('inbox',m,{media:file?db.saveMedia(c,file):null,mediaStatus:file?'ready':'failed'});
+    log('whatsapp_media',null,{id,mediaStatus:moved.mediaStatus});
+    return moved;
+  }
+  function whatsappAttachment(id) {
+    const m=get('inbox',id);
+    check(m.status==='new' && !m.media && m.mediaId,'راجع ربط المرسل وحالة المرفق الأول.',409);
+    return {id:m.mediaId,type:m.mediaType};
   }
 
   function dispatch(action, input, file) {
@@ -196,7 +228,6 @@ export function domain(db, user) {
         const role = text(input.role, 40);
         check(['finance','engineer','supervisor'].includes(role), 'اختار دور من القائمة.');
         const email = emailAddress(input.email);
-        check(!db.get('SELECT id FROM users WHERE email=?', email), 'البريد مستخدم بالفعل.', 409);
         const name = text(input.name, 100);
         const phone = phoneNumber(input.phone);
         check(!phone || !accounts(db,c).some((a) => a.phone === phone), 'الرقم مربوط بمستخدم تاني.', 409);
@@ -206,6 +237,35 @@ export function domain(db, user) {
         log('invite', null, { role, name }, email);
         return { token };
       }
+      case 'revokeInvite': {
+        roleCheck(user,['owner']);
+        const removed=db.run("DELETE FROM invitations WHERE company=? AND token=? AND json_extract(data,'$.resetUser') IS NULL AND json_extract(data,'$.role')<>'owner'",
+          c,text(input.id,64));
+        check(removed.changes===1,'الدعوة مش متاحة.',404);
+        return log('revokeInvite',null,{id:input.id});
+      }
+      case 'accountStatus': {
+        roleCheck(user,['owner']);
+        const who=person(input.id);
+        check(who.role!=='owner','حساب المالك بيتدار من مسؤول الاستضافة.',403);
+        const disabled=boolean(input.disabled);
+        const note=text(input.note,280);
+        const old=db.record(c,'accountStatus',who.id);
+        check(!old || old.disabled!==disabled,'حالة الحساب زي ما هي.',409);
+        const status=old?change('accountStatus',old,{disabled,note}):add('accountStatus',{disabled,note},who.id);
+        if (disabled) {
+          db.run('DELETE FROM sessions WHERE user_id=?',who.id);
+          db.run("DELETE FROM invitations WHERE company=? AND json_extract(data,'$.resetUser')=?",c,who.id);
+        }
+        log('accountStatus',old,status);
+        return {ok:true};
+      }
+      case 'aiSettings': {
+        roleCheck(user,['owner']);
+        const old=db.record(c,'preferences','ai');
+        const enabled=boolean(input.enabled);
+        return log('aiSettings',old,old?change('preferences',old,{enabled}):add('preferences',{enabled},'ai'));
+      }
       case 'project': {
         roleCheck(user, ['owner']);
         return log('project', null, add('project', { name: text(input.name, 120), client: text(input.client, 120, false), members: [] }));
@@ -214,16 +274,28 @@ export function domain(db, user) {
         roleCheck(user, ['owner']);
         const p = project(input.id); version(p,input);
         const members = Array.isArray(input.members) ? [...new Set(input.members)] : [];
-        members.forEach(person);
+        const team=members.map(person);
+        const pendingExpenses=list('expense').filter((e)=>e.project===p.id && pending(e));
+        check(!pendingExpenses.some((e)=>p.members.includes(e.person) && !members.includes(e.person)),
+          'فيه مصروف مستني المهندس. خليه يكمّله أو اقفل الحركة بسبب قبل تغيير الفريق.',409);
+        check(!pendingExpenses.length ||
+          team.some((member)=>member.role==='supervisor' && db.userEnabled(c,member.id)),
+          'سيب مشرف شغال للمشروع لحد ما المراجعات تخلص.',409);
         return log('members', p, change('project', p, { members }));
       }
       case 'advance': {
         roleCheck(user, financial);
         const p = project(input.project), who = person(input.person);
-        check(p.members.includes(who.id), 'ضيف الشخص للمشروع الأول.');
+        check(p.members.includes(who.id) && db.userEnabled(c,who.id), 'ضيف الشخص بحساب شغال للمشروع الأول.');
+        const note=text(input.note,280);
+        const ref=normalizedRef(note);
+        const key=hash(p.id+':'+who.id+':'+ref);
+        check(!db.record(c,'advanceKey',key) && !ledger().some((e)=>['opening','issue'].includes(e.type) && e.project===p.id &&
+          e.person===who.id && normalizedRef(e.note)===ref), 'مرجع التسليم متسجل للشخص ده في المشروع. راجع العهد المفتوحة.',409);
         const a = add('advance', { project: p.id, person: who.id, name: text(input.name, 120), status: 'open' });
         entry(boolean(input.opening) ? 'opening' : 'issue', { advance: a.id, project: p.id, person: who.id,
-          cash: decimal(input.amount), note: text(input.note, 280) });
+          cash: decimal(input.amount), note });
+        add('advanceKey',{advance:a.id},key);
         return log('advance', null, a);
       }
       case 'advanceMove': {
@@ -291,7 +363,8 @@ export function domain(db, user) {
         const note = text(input.note,280);
         if (boolean(input.dismiss)) return log('dismissMessage',m,change('inbox',m,{status:'dismissed',note}));
         const who=person(input.person);
-        check(who.role === 'engineer' && (!who.phone || who.phone === m.sender), 'اختار مهندس موبايله مطابق أو حسابه لسه بدون موبايل.');
+        check(who.role === 'engineer' && db.userEnabled(c,who.id) && (!who.phone || who.phone === m.sender),
+          'اختار مهندس حسابه شغال وموبايله مطابق أو لسه بدون موبايل.');
         const existing=db.get('SELECT id FROM users WHERE company=? AND phone=?',c,m.sender);
         check(!existing || existing.id === who.id,'رقم الموبايل متسجل لحساب تاني.',409);
         db.run('UPDATE users SET phone=? WHERE company=? AND id=?',m.sender,c,who.id);
@@ -304,6 +377,7 @@ export function domain(db, user) {
         roleCheck(user, financial);
         const m = get('inbox', input.id); version(m,input);
         check(m.status === 'new', 'الرسالة اتصنفت بالفعل.', 409);
+        check(!m.mediaId || m.media, 'حمّل المرفق الأصلي قبل ما تبعت الرسالة للمراجعة.',409);
         const owner = person(m.person), p = project(input.project, owner);
         const e = { ...fields(input), person: owner.id, project: p.id, status: 'supervisor',
           original: { media: m.media, text: m.text, source: 'whatsapp', external: m.external } };
@@ -313,25 +387,42 @@ export function domain(db, user) {
         log('classifyMessage', m, change('inbox', m, { status:'classified', expense:saved.id }));
         return saved;
       }
+      case 'dismissMessage': {
+        roleCheck(user,financial);
+        const m=get('inbox',input.id);version(m,input);
+        check(['new','unlinked'].includes(m.status),'الرسالة اتراجعت بالفعل.',409);
+        const next=change('inbox',m,{status:'dismissed',note:text(input.note,280)});
+        return log('dismissMessage',{id:m.id,status:m.status},{id:next.id,status:next.status,note:next.note});
+      }
       case 'review': {
         const e = canSee(get('expense', input.id)); version(e,input);
         const op = input.type;
+        const supplement=()=>file?{supplements:[...(e.supplements || []),{media:db.saveMedia(c,file),actor:user.id,at:now()}]}:{};
         if (user.role === 'engineer') {
           check(['draft','returned_engineer'].includes(e.status) && ['save','submit'].includes(op), 'الحركة مش متاحة للتعديل.', 409);
-          const f = fields(input,e); checkEvidence({ ...e, ...f });
+          const f = { ...fields(input,e), ...supplement() }; checkEvidence({ ...e, ...f });
           return log(op, e, change('expense', e, { ...f, status: op === 'submit' ? 'supervisor' : e.status }));
         }
         if (user.role === 'supervisor') {
           check(['supervisor','returned_supervisor'].includes(e.status) && ['send','return'].includes(op), 'الحركة مش في صندوق المشرف.', 409);
           const note = text(input.note,280,op === 'return');
-          const f = op === 'send' ? fields(input,e) : {};
+          const f = op === 'send' ? { ...fields(input,e), ...supplement() } : {};
           if (op === 'send') checkEvidence({ ...e,...f });
           return log(op,e,change('expense',e,{ ...f, note, reviewer:user.id, status:op === 'send' ? 'finance' : 'returned_engineer' }));
         }
         roleCheck(user,financial);
         check(e.status === 'finance' && ['approve','reject','return'].includes(op), 'الحركة مش مستنية قرار من المالية.', 409);
-        if (op === 'approve') return log(op,e,change('expense',e,{ ...approveExpense(e,input.advance || e.advance), status:'approved', approver:user.id }));
+        if (op === 'approve') {
+          const approved=approveExpense(e,input.advance || e.advance);
+          return log(op,e,change('expense',e,{...approved,initialApprovedAt:approved.approvedAt,status:'approved',approver:user.id}));
+        }
         return log(op,e,change('expense',e,{ note:text(input.note,280), status:op === 'reject' ? 'rejected' : 'returned_supervisor', approver:user.id }));
+      }
+      case 'cancelPending': {
+        roleCheck(user,financial);
+        const e=get('expense',input.id);version(e,input);
+        check(pending(e),'المصروف مش معلق.',409);
+        return log('cancelPending',e,change('expense',e,{status:'rejected',note:text(input.note,280),approver:user.id}));
       }
       case 'correct': {
         roleCheck(user, financial);
@@ -363,12 +454,33 @@ export function domain(db, user) {
       case 'receipt': {
         roleCheck(user,financial);
         const p = project(input.project);
-        const reference = text(input.note,280);
-        const id = hash(p.id + ':' + reference);
-        check(!db.record(c,'receiptKey',id),'مرجع التحصيل ده متسجل في المشروع بالفعل.',409);
-        const r = entry('receipt',{ project:p.id, collected:decimal(input.amount), note:reference });
-        add('receiptKey',{ ledger:r.id },id);
+        const replaced=input.replaces?get('ledger',input.replaces):null;
+        if(replaced) {
+          check(replaced.type==='receipt' && replaced.project===p.id && ledger().some((e)=>e.reverses===replaced.id),
+            'لازم تعكس التحصيل الأصلي قبل تسجيل البديل.',409);
+          check(!ledger().some((e)=>e.replaces===replaced.id),'التحصيل ده له بديل مسجل بالفعل.',409);
+        }
+        const reference = replaced?.note || text(input.note,280);
+        const ref=normalizedRef(reference),id=hash(p.id+':'+ref);
+        if(!replaced)check(!db.record(c,'receiptKey',id) && !ledger().some((e)=>e.type==='receipt' && e.project===p.id && normalizedRef(e.note)===ref),
+          'مرجع التحصيل ده متسجل في المشروع بالفعل.',409);
+        const r = entry('receipt',{ project:p.id,collected:decimal(input.amount),note:reference,
+          ...(replaced?{replaces:replaced.id,correction:text(input.note,280)}:{}) });
+        if(!replaced)add('receiptKey',{ ledger:r.id },id);
         return log('receipt',null,r);
+      }
+      case 'reverseEntry': {
+        roleCheck(user,financial);
+        const old=get('ledger',input.id);
+        check(['opening','issue','topup','return','receipt'].includes(old.type),'القيد محتاج مسار التصحيح الخاص به.');
+        check(!ledger().some((e)=>e.reverses===old.id),'القيد اتعكس بالفعل.',409);
+        const account=old.advance?openAdvance(old.advance,old.project,old.person):null;
+        check(!account || balance(account.id)-old.cash>=0,'عكس القيد يخلي رصيد العهدة بالسالب.',409);
+        const note=text(input.note,280);
+        const reversal=entry('reversal',{project:old.project,advance:old.advance,person:old.person,cash:-old.cash,
+          collected:-old.collected,note,reverses:old.id});
+        if(account)change('advance',account,{});
+        return log('reverseEntry',old,reversal,old.id);
       }
       case 'close': {
         roleCheck(user,financial);
@@ -378,7 +490,7 @@ export function domain(db, user) {
           !list('difference').some((d) => d.posted <= through && d.status === 'open') &&
           !list('inbox').some((m) => ['new','unlinked'].includes(m.status) && m.received <= through),
           'عالج المصروفات والرسائل والفروق المعلقة لحد تاريخ الإقفال.',409);
-        return log('close',null,add('week',{ through, note:text(input.note,280), actor:user.id }));
+        return log('close',null,add('week',{ through, from:latestWeek(), note:text(input.note,280), actor:user.id }));
       }
       case 'item': {
         roleCheck(user,['owner']);
@@ -404,7 +516,7 @@ export function domain(db, user) {
           check(newQty >= 0,'الكمية الجديدة أقل من صفر.');
           const approved = lastProgress(item.id);
           const prior = priorCertified(item.project,item.id);
-          check(rounded(rounded(newQty,item.price,1000),approved,10000) >= prior,
+          check(billable(item,newQty,approved,prior) >= prior,
             'التغيير يخلي المنجز أقل من اللي اتحسب في المستخلصات.');
         }
         return log('approveVariation',v,change('variation',v,{ status:boolean(input.reject) ? 'rejected' : 'approved' }));
@@ -422,7 +534,7 @@ export function domain(db, user) {
         check(p.status === 'pending','التقدم اتراجع بالفعل.',409);
         const reject = boolean(input.reject);
         if (!reject) check(p.percent >= lastProgress(p.item) &&
-          rounded(rounded(itemQty(item),item.price,1000),p.percent,10000) >= priorCertified(item.project,item.id),
+          billable(item,itemQty(item),p.percent,priorCertified(item.project,item.id)) >= priorCertified(item.project,item.id),
           'النسبة أقل من آخر تقدم معتمد.');
         return log('approveProgress',p,change('progress',p,{ status:reject ? 'rejected' : 'approved', reviewed:now() }));
       }
@@ -472,15 +584,19 @@ export function domain(db, user) {
   const unresolvedDifferences = (id) => list('difference').filter((d) => d.advance === id && d.status === 'open');
   const prev = (projectId) => list('certificate').find((x) => x.project === projectId);
   const priorCertified = (projectId,item) => prev(projectId)?.rows.find((r)=>r.item === item)?.cumulative || 0;
-  const lastProgress = (item) => list('progress').filter((p) => p.item === item && p.status === 'approved')
-    .sort((a,b)=>b.reviewed.localeCompare(a.reviewed))[0]?.percent || 0;
+  function billable(item,qty,percent,previous=0) {
+    const old=prev(item.project)?.rows.find((r)=>r.item===item.id);
+    const computed=earned(qty,item.price,percent);
+    return old?.qty===qty && old.price===item.price && old.percent===percent ? previous : computed;
+  }
+  const lastProgress = (item) => list('progress').reduce((value,p)=>p.item===item && p.status==='approved'?Math.max(value,p.percent):value,0);
   const itemQty = (item) => item.qty + list('variation').filter((v) => v.item === item.id && v.status === 'approved')
     .reduce((sum,v)=>sum+v.quantity,0);
   function certificate(projectId,input,draft) {
     const rows = list('item').filter((x)=>x.project === projectId).map((item)=>{
       const previous = priorCertified(projectId,item.id);
       const qty = itemQty(item), percent = lastProgress(item.id);
-      const cumulative = rounded(rounded(qty,item.price,1000),percent,10000);
+      const cumulative = billable(item,qty,percent,previous);
       check(cumulative >= previous,'القيمة المنجزة أقل من المعتمد السابق.');
       return { item:item.id,name:item.name,unit:item.unit,qty,price:item.price,percent,previous,cumulative,current:cumulative-previous };
     });
@@ -501,32 +617,45 @@ export function domain(db, user) {
     const expenses = list('expense').filter((e)=>visible.has(e.project) &&
       (admin || (user.role === 'engineer' ? e.person === user.id : !['draft','returned_engineer'].includes(e.status))));
     const movements = ledger();
+    const cutoff=latestWeek();
+    const byAdvance=group(movements,'advance');
+    const byExpense=group(movements,'expense');
+    const byProject=group(movements,'project');
+    const pendingByAdvance=group(expenses.filter(pending),'advance');
+    const reported=expenses.filter((e)=>!['voided','rejected'].includes(e.status));
+    const duplicates=(key)=>new Set([...group(reported.map((e)=>({key:key(e)})),'key')]
+      .filter(([k,items])=>k && items.length>1).map(([k])=>k));
+    const attachmentKey=(e)=>e.original.media?JSON.stringify([e.project,e.original.media.digest]):'';
+    const detailsKey=(e)=>JSON.stringify([e.project,e.person,e.amount,e.occurred,e.vendor]);
+    const duplicateAttachment=duplicates(attachmentKey),duplicateDetails=duplicates(detailsKey);
     const advances = list('advance').filter((a)=>visible.has(a.project) &&
       (admin || (user.role === 'engineer' && a.person === user.id) || user.role === 'supervisor')).map((a)=>({
-        ...a, balance:net(movements.filter((e)=>e.advance === a.id),'cash'),
-        pending:net(expenses.filter((e)=>e.advance === a.id && pending(e)),'amount'),
-        history:admin || user.role === 'engineer' ? movements.filter((e)=>e.advance === a.id) : []
+        ...a, balance:net(byAdvance.get(a.id) || [],'cash'),
+        pending:net(pendingByAdvance.get(a.id) || [],'amount'),
+        history:admin || user.role === 'engineer' ? byAdvance.get(a.id) || [] : []
       })).sort(sortOldest);
     const summaries = admin ? projects.map((p)=>({ id:p.id,name:p.name,
-      cost:net(movements.filter((e)=>e.project===p.id),'cost'),
-      collected:net(movements.filter((e)=>e.project===p.id),'collected') })) : [];
+      cost:net(byProject.get(p.id) || [],'cost'),
+      collected:net(byProject.get(p.id) || [],'collected') })) : [];
     const auditRows = admin ? list('audit') : [];
     const mapProjects = (kind) => list(kind).filter((record)=>visible.has(record.project));
     const revision = db.get("SELECT id FROM records WHERE company=? AND kind='audit' ORDER BY rowid DESC LIMIT 1",c)?.id || '';
     return { revision, user:{ id:user.id,role:user.role,name:user.name }, company:db.get('SELECT name FROM companies WHERE id=?',c).name,
+      aiEnabled:db.record(c,'preferences','ai')?.enabled === true,
+      invitations:user.role==='owner'?db.all("SELECT token AS id, expires, data FROM invitations WHERE company=? AND expires>? AND json_extract(data,'$.resetUser') IS NULL AND json_extract(data,'$.role')<>'owner'",
+        c,Date.now()).map(({id,expires,data})=>{const {email,role,name}=JSON.parse(data);return {id,email,role,name,expires};}):[],
       date:day(), projects:projects.map((p)=>user.role==='engineer' ? { ...p,members:[] } : p),
       users:admin ? accounts(db,c) : user.role === 'supervisor' ? accounts(db,c).filter((a)=>projects.some((p)=>p.members.includes(a.id)))
         .map(({id,name,role})=>({id,name,role})) : [],
-      expenses:expenses.map((e)=>({ ...e,
-        duplicate:expenses.some((o)=>o.id!==e.id && !['voided','rejected'].includes(o.status) && o.project===e.project &&
-          ((o.original.media && o.original.media.digest===e.original.media?.digest) ||
-          (o.person===e.person && o.amount===e.amount && o.occurred===e.occurred && o.vendor===e.vendor))),
-        due:admin?net(movements.filter((r)=>r.expense===e.id),'owed'):0,
+      expenses:expenses.map((e)=>({ ...e, late:!!(cutoff && e.occurred <= cutoff && (!(e.initialApprovedAt || e.approvedAt) || (e.initialApprovedAt || e.approvedAt)>cutoff)),
+        duplicate:!['voided','rejected'].includes(e.status) &&
+          (duplicateAttachment.has(attachmentKey(e)) || duplicateDetails.has(detailsKey(e))),
+        due:admin?net(byExpense.get(e.id) || [],'owed'):0,
       })),
       advances,summaries, ledger:admin?movements:[], differences:admin?list('difference'):[], weeks:admin?list('week'):[],
       audit:auditRows, inbox:admin?list('inbox').filter((e)=>['new','unlinked'].includes(e.status)):[],
       items:user.role !== 'engineer' ? mapProjects('item').map((i)=>({ ...i,quantity:itemQty(i),percent:lastProgress(i.id),
-        earned:rounded(rounded(itemQty(i),i.price,1000),lastProgress(i.id),10000) })) : [],
+        earned:billable(i,itemQty(i),lastProgress(i.id),priorCertified(i.project,i.id)) })) : [],
       variations:user.role !== 'engineer' ? mapProjects('variation') : [],
       progress:user.role !== 'engineer' ? mapProjects('progress') : [],
       certificates:admin?mapProjects('certificate'):[], certificateDrafts:admin?mapProjects('certificateDraft'):[],
@@ -536,31 +665,43 @@ export function domain(db, user) {
   }
   function authorizedMedia(id) {
     if (financial.includes(user.role)) return db.media(c,id);
-    const e = list('expense').find((x)=>x.original.media?.id === id);
+    const e = list('expense').find((x)=>x.original.media?.id === id || x.supplements?.some((v)=>v.media.id===id));
     if (e) { canSee(e); return db.media(c,id); }
     const f = list('photo').find((x)=>x.media.id===id);
     if (f && user.role==='supervisor') { project(f.project); return db.media(c,id); }
   }
-  return { dispatch,snapshot,authorizedMedia,useMessage };
+  return { dispatch,snapshot,authorizedMedia,useMessage,whatsappAttachment,whatsappMedia };
 }
 
 export const pending = (e) => !['approved','rejected','voided'].includes(e.status);
 
-export function publicPortal(db, token) {
+function resolvePortal(db, token) {
   check(/^[A-Za-z0-9_-]{43}$/.test(token), 'الرابط غير متاح.',404);
   const id = hash(token);
   const row = db.get("SELECT company FROM records WHERE kind='portal' AND id=?",id);
   const link = row && db.record(row.company,'portal',id);
   check(link?.active,'الرابط غير متاح.',404);
-  const company = row.company;
+  return {company:row.company,link};
+}
+export function publicPortalMedia(db,token,id) {
+  const {company,link}=resolvePortal(db,token);
+  const allowed=link.photos.some((photoId)=>{
+    const photo=db.record(company,'photo',photoId);
+    return photo?.project===link.project && photo.media.id===id;
+  });
+  check(allowed,'الملف مش متاح.',404);
+  return db.media(company,id);
+}
+export function publicPortal(db, token) {
+  const {company,link}=resolvePortal(db,token);
   const p = db.record(company,'project',link.project);
-  const photos = link.photos.map((id)=>db.record(company,'photo',id)).filter((photo)=>photo?.project === p.id);
+  const photos = link.photos.map((id)=>db.record(company,'photo',id)).filter((photo)=>photo?.project === p.id)
+    .map(({name,media:{id,mime,name:filename}})=>({name,media:{id,mime,name:filename}}));
   const certificates = link.certificates.map((id)=>db.record(company,'certificate',id))
     .filter((cert)=>cert?.project === p.id).map(({ id,rows,gross,deduction,retention,recovery,due,posted }) =>
       ({ id,rows,gross,deduction,retention,recovery,due,posted }));
-  const approved = db.list(company,'progress').filter((r)=>r.project === p.id && r.status === 'approved')
-    .sort((a,b)=>b.reviewed.localeCompare(a.reviewed));
+  const approved = db.list(company,'progress').filter((r)=>r.project === p.id && r.status === 'approved');
   const progress = link.progress ? db.list(company,'item').filter((i)=>i.project === p.id).map((i)=>({
-    name:i.name,percent:approved.find((r)=>r.item===i.id)?.percent || 0 })) : [];
-  return { company, name:p.name, photos, certificates, progress };
+    name:i.name,percent:approved.reduce((value,r)=>r.item===i.id?Math.max(value,r.percent):value,0) })) : [];
+  return { name:p.name, photos, certificates, progress };
 }

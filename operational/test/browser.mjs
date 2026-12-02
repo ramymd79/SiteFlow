@@ -3,16 +3,19 @@ import { createRequire } from 'node:module';
 import { fixture,password,png,wav } from './fixture.mjs';
 
 const require=createRequire(import.meta.url);
-const {chromium}=require(process.env.SITEFLOW_PLAYWRIGHT || 'playwright');
+const playwright=require(process.env.SITEFLOW_PLAYWRIGHT || 'playwright');
+const browserType=playwright[process.env.SITEFLOW_ENGINE || 'chromium'];
 const f=await fixture();
 let browser;
 try {
- browser=await chromium.launch({headless:true,executablePath:process.env.SITEFLOW_BROWSER});
+ browser=await browserType.launch({headless:true,executablePath:process.env.SITEFLOW_BROWSER});
  const contexts=[],errors=[];
  const open=async(role,mobile=false)=>{
-  const context=await browser.newContext(mobile?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}:{viewport:{width:1440,height:940}});
+  const context=await browser.newContext(mobile?{viewport:{width:typeof mobile==='number'?mobile:390,height:844},
+   ...(browserType.name()==='firefox'?{}:{isMobile:true,hasTouch:true})}:{viewport:{width:1440,height:940}});
   contexts.push(context);
   const page=await context.newPage();
+  page.on('dialog',(dialog)=>dialog.accept());
   page.on('pageerror',(err)=>errors.push(err.message));
   await page.goto(f.url);
   await page.getByLabel('البريد الإلكتروني',{exact:true}).fill(f.clients[role].email);
@@ -55,7 +58,7 @@ try {
   const a=accountant.locator('form[data-action=advance]');
   await a.locator('[name=project]').selectOption(f.project.id);
   await a.locator('[name=person]').selectOption(f.engineer.id);
-  await fill(a,'name',name);await fill(a,'amount',sum);await fill(a,'note','إيصال عهدة');
+  await fill(a,'name',name);await fill(a,'amount',sum);await fill(a,'note','إيصال عهدة '+name);
   await click(a,'افتح العهدة');await ok(accountant);
  };
  await screen(accountant,'العهد');await announce('عهدة قديمة','1000');await announce('عهدة ثانية','500');
@@ -176,6 +179,12 @@ try {
  await external.reload();
  await external.getByRole('heading',{name:'رابط المشروع غير متاح'}).waitFor();
  await external.close();
+ const compact=(await open('owner',320)).page;
+ for(const section of ['العهد','المراجعة','إقفال وتقارير','المشاريع والفريق','البنود والمستخلصات','بوابة العميل','التسجيل من واتساب','سجل المراجعة']){
+  await screen(compact,section);
+  assert.equal(await compact.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,section+' overflows the page');
+  assert.equal(await compact.evaluate(()=>document.documentElement.dir),'rtl');
+ }
  assert.deepEqual(errors,[]);
  for(const c of contexts)await c.close();
  console.log('Browser checks passed: owner, mobile engineer, supervisor, accountant, client; invite, offline draft, media, finance, CSV, contract, WhatsApp simulator and revocation.');

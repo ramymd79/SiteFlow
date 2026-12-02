@@ -23,6 +23,9 @@ test('concurrent review and approval affect exactly one advance; two tenants and
  assert.deepEqual(review.map((r)=>r.status).sort(),[200,409]);
  const sent=review.find((r)=>r.status===200).data;
  const before=await f.must(f.send('finance','/api/state'));
+ const site=before.projects.find((p)=>p.id===f.project.id);
+ assert.equal((await f.action('owner','members',{id:site.id,version:site.version,members:site.members.filter((id)=>id!==f.engineer.id)})).status,409);
+ assert.equal((await f.action('owner','members',{id:site.id,version:site.version,members:[f.engineer.id]})).status,409);
  assert.equal(before.advances.find((a)=>a.id===second.id).balance,50000);
  const decision={id:sent.id,version:sent.version,type:'approve',advance:second.id};
  assert.equal((await f.action('supervisor','review',decision)).status,409);
@@ -183,4 +186,101 @@ test('different expenses competing for one balance cannot overdraw it; recovery 
  assert.equal((await f.send('engineer','/api/state')).status,401);
  assert.equal((await f.request('/api/join',{token,password:'another-unique-password!'})).status,404);
  assert.equal((await f.request('/api/login',{email:f.clients.engineer.email,password:'another-unique-password!'})).status,200);
+});
+
+test('closed-period exports are stable, late invoices keep their evidence, and ledger corrections are additive',async(t)=>{
+ const f=await fixture();t.after(()=>f.close());
+ const run=(role,action,data)=>f.must(f.action(role,action,data));
+ const advance=await f.addAdvance('عهدة باقية','500');
+ const original=f.db.list(f.org,'ledger').find((m)=>m.advance===advance.id);
+ // Add a synthetic pre-existing posting to model the beginning of the closed period.
+ f.db.add(f.org,'ledger',{...original,id:undefined,version:undefined,posted:yesterday(),cash:50000,note:'مرجع سابق'});
+ const duplicated=await f.action('finance','advance',{name:'تكرار',person:f.engineer.id,project:f.project.id,amount:'500',note:'إيصال تسليم عهدة باقية'});
+ assert.equal(duplicated.status,409);
+ const week=await run('finance','close',{through:yesterday(),note:'إقفال'});
+ const base='/api/export/period-advances?week='+week.id;
+ const old=await f.must(f.send('finance',base));
+ assert.match(String(old),/500/);
+ const paid=await run('finance','receipt',{project:f.project.id,amount:'300',note:'مرجع تحصيل'});
+ await run('finance','reverseEntry',{id:paid.id,note:'قيد بديل موثق'});
+ assert.equal((await f.action('finance','reverseEntry',{id:paid.id,note:'تاني'})).status,409);
+ assert.equal((await f.must(f.send('finance','/api/state'))).summaries.find((p)=>p.id===f.project.id).collected,0);
+ const replacement={project:f.project.id,replaces:paid.id,amount:'275.35',note:'تصحيح الرقم'};
+ const next=await run('finance','receipt',replacement);
+ assert.equal(next.note,paid.note);
+ assert.equal(next.replaces,paid.id);
+ assert.equal((await f.action('finance','receipt',replacement)).status,409);
+ assert.equal((await f.must(f.send('finance','/api/state'))).summaries.find((p)=>p.id===f.project.id).collected,27535);
+ assert.deepEqual(await f.must(f.send('finance',base)),old);
+ const e=await run('engineer','capture',f.captureData({file:wav,noReceipt:true,reason:'المرفق صوت'}));
+ let after=await run('supervisor','review',f.formOf(e,{type:'return',note:'ارفق الفاتورة'}));
+ after=await run('engineer','review',f.formOf(after,{type:'submit',noReceipt:false,file:png}));
+ assert.equal(after.original.media.id,e.original.media.id);
+ assert.equal(after.supplements.length,1);
+ const current=await f.must(f.send('finance','/api/state'));
+ assert.equal(current.expenses.find((v)=>v.id===e.id).late,true);
+ assert.deepEqual(await f.must(f.send('supervisor','/api/media/'+after.supplements[0].media.id)),Buffer.from(png.content,'base64'));
+ assert.equal((await f.send('other','/api/export/period-advances?week='+week.id)).status,404);
+});
+
+test('owner can revoke an invitation and disable access immediately, while other roles cannot',async(t)=>{
+ const f=await fixture();t.after(()=>f.close());
+ const run=(r,a,d)=>f.must(f.action(r,a,d));
+ const {token}=await run('owner','invite',{name:'حساب للاختبار',email:'revoke@example.test',role:'supervisor',projects:[f.project.id]});
+ const st=await f.must(f.send('owner','/api/state'));
+ const inv=st.invitations.find((v)=>v.email==='revoke@example.test');
+ assert.notEqual(inv.id,token);
+ await run('owner','revokeInvite',{id:inv.id});
+ assert.equal((await f.request('/api/join',{token,password:'synthetic-password-only!'})).status,404);
+ const fin=(await f.must(f.send('finance','/api/state'))).user;
+ assert.equal((await f.action('other','accountStatus',{id:fin.id,disabled:true,note:'اختبار العزل'})).status,404);
+ assert.equal((await f.action('finance','accountStatus',{id:f.engineer.id,disabled:true,note:'مش مسموح'})).status,403);
+ await run('owner','accountStatus',{id:fin.id,disabled:true,note:'انتهاء الصلاحية'});
+ assert.equal((await f.send('finance','/api/state')).status,401);
+ const {password}=await import('./fixture.mjs');
+ assert.equal((await f.request('/api/login',{email:f.clients.finance.email,password})).status,401);
+ await run('owner','accountStatus',{id:fin.id,disabled:false,note:'إعادة التفويض'});
+ assert.equal((await f.send('finance','/api/state')).status,401);
+ assert.equal((await f.request('/api/login',{email:f.clients.finance.email,password})).status,200);
+});
+
+test('certificate uses one rounding at fractional quantity and progress',async(t)=>{
+ const f=await fixture();t.after(()=>f.close());
+ const run=(role,action,data)=>f.must(f.action(role,action,data));
+ const item=await run('owner','item',{project:f.project.id,name:'بند كسري',unit:'متر',quantity:'0.51',price:'0.01'});
+ const other=await run('owner','item',{project:f.project.id,name:'بند كامل',unit:'وحدة',quantity:'1',price:'10'});
+ for(const row of [item,other]) {
+  const p=await run('owner','progress',{item:row.id,percent:'90'});
+  await run('finance','approveProgress',{id:p.id,version:p.version});
+ }
+ const draft=await run('finance','certificate',{project:f.project.id});
+ assert.equal(draft.rows.find((r)=>r.item===item.id).current,0);
+ assert.equal(draft.gross,900);
+});
+
+test('WhatsApp retains an incoming notice if media fetch fails and processes later text in the same batch',async(t)=>{
+ const env={META_GRAPH_VERSION:'v26.0',META_APP_SECRET:'synthetic-local-fixture',META_VERIFY_TOKEN:'synthetic-check',
+  META_PHONE_ID:'1234567',META_ACCESS_TOKEN:'synthetic'};
+ const f=await fixture(env);t.after(()=>f.close());
+ const {receiveWhatsApp,downloadWhatsAppAttachment}=await import('../integrations.mjs');
+ const payload={object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:env.META_PHONE_ID},
+  messages:[{id:uid(),type:'image',from:'201011223344',image:{id:'1001',caption:'فاتورة محفوظ نصها'}},
+    {id:uid(),type:'audio',from:'12025550149',audio:{id:'1002'}},
+    {id:uid(),type:'text',from:'201011223344',text:{body:'النص التالي'}}]}}]}]};
+ const raw=Buffer.from(JSON.stringify(payload)), sig='sha256='+createHmac('sha256',env.META_APP_SECRET).update(raw).digest('hex');
+ const config={...env,META_COMPANY_ID:f.org};
+ let calls=0;
+ assert.equal(await receiveWhatsApp(f.db,raw,sig,config,async()=>{calls++;throw new Error('simulated failure');}),3);
+ assert.equal(calls,1);
+ const state=await f.must(f.send('finance','/api/state'));
+ assert.equal(state.inbox.length,3);
+ const waiting=state.inbox.find((m)=>m.mediaId==='1001');
+ assert.equal(waiting.mediaStatus,'failed');
+ assert.equal(state.inbox.find((m)=>m.mediaId==='1002').status,'unlinked');
+ const actor=f.db.lookupUser(f.org,state.user.id);
+ assert.equal(await downloadWhatsAppAttachment(f.db,actor,waiting.id,config,async()=>({
+   mime:png.mime,name:png.name,bytes:Buffer.from(png.content,'base64')})),true);
+ const stored=(await f.must(f.send('finance','/api/state'))).inbox.find((m)=>m.id===waiting.id);
+ assert.equal(stored.mediaStatus,'ready');
+ assert.deepEqual(await f.must(f.send('finance','/api/media/'+stored.media.id)),Buffer.from(png.content,'base64'));
 });

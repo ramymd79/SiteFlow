@@ -24,7 +24,7 @@ export function evidence(input) {
     'audio/mpeg': start('ID3') || (bytes[0] === 255 && (bytes[1]&224) === 224)
   };
   check(Object.hasOwn(valid,kind) && valid[kind], 'صيغة المرفق غير مدعومة أو محتواه مش مطابق.');
-  return { mime:kind, name:String(name || 'evidence').replace(/[\r\n\x00]/g,'').slice(0,120), bytes };
+  return { mime:kind, name:String(name || 'evidence').replace(/[\r\n\x00]/g,'').slice(0,120).toWellFormed(), bytes };
 }
 
 function equal(a,b) {
@@ -52,7 +52,9 @@ async function fetchMetaFile(config, id, type) {
   const descriptor = await (await fetchLimited('https://graph.facebook.com/'+config.META_GRAPH_VERSION+'/'+id,{headers})).json();
   check(Number(descriptor.file_size) > 0 && Number(descriptor.file_size) <= limit,'المرفق أكبر من الحد أو مفيش حجم معروف.',422);
   const url = new URL(descriptor.url);
-  check(url.protocol === 'https:' && /(^|\.)(facebook\.com|fbcdn\.net)$/.test(url.hostname),'عنوان المرفق غير موثوق.',422);
+  check(url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+    (url.hostname==='lookaside.fbsbx.com' || /(^|\.)(facebook\.com|fbcdn\.net)$/.test(url.hostname)),
+    'عنوان المرفق غير موثوق.',422);
   const response = await fetchLimited(url,{headers});
   const pieces=[]; let length=0;
   for await (const piece of response.body) {
@@ -66,7 +68,19 @@ async function fetchMetaFile(config, id, type) {
     'ملف واتساب مختلف عن الأصل المرسل.',422);
   return evidence({name:type+'-'+id,mime:descriptor.mime_type,content:bytes.toString('base64')});
 }
-export async function receiveWhatsApp(db, raw, signature, config) {
+export async function downloadWhatsAppAttachment(db,actor,id,config,getFile=fetchMetaFile) {
+  check(config && actor.company===config.META_COMPANY_ID,'الشركة لسه مش مفعّل لها ربط واتساب.',503);
+  const requested=domain(db,actor).whatsappAttachment(id);
+  let file;
+  try { file=await getFile(config,requested.id,requested.type); }
+  catch {
+    db.transaction(()=>domain(db,actor).whatsappMedia(id,null));
+    return false;
+  }
+  db.transaction(()=>domain(db,actor).whatsappMedia(id,file));
+  return true;
+}
+export async function receiveWhatsApp(db, raw, signature, config, getFile=fetchMetaFile) {
   check(config,'واتساب الحقيقي لسه غير متفعّل.',503);
   const expected = 'sha256=' + createHmac('sha256',config.META_APP_SECRET).update(raw).digest('hex');
   check(equal(signature,expected),'توقيع رسالة واتساب غير صحيح.',403);
@@ -75,6 +89,8 @@ export async function receiveWhatsApp(db, raw, signature, config) {
   const actor = db.get("SELECT id,company,name,role FROM users WHERE company=? AND role='owner' LIMIT 1",config.META_COMPANY_ID);
   check(actor,'حساب الشركة مش مربوط.',503);
   let handled = 0;
+  let queueFull = false;
+  const attachments=[];
   for (const record of payload.entry || []) for (const change of record.changes || []) {
     const info=change.value;
     if (change.field !== 'messages' || info?.metadata?.phone_number_id !== config.META_PHONE_ID) continue;
@@ -82,12 +98,24 @@ export async function receiveWhatsApp(db, raw, signature, config) {
       if (!['text','image','audio'].includes(message.type) || !message.id || !message.from) continue;
       if (db.record(actor.company,'message',hash('whatsapp:'+message.id))) continue;
       try { if (!phoneNumber(message.from)) continue; } catch { continue; }
-      const file = message.type === 'text' ? undefined : await fetchMetaFile(config,message[message.type]?.id,message.type);
       const originalText = message.text?.body || message[message.type]?.caption || '';
-      db.transaction(()=>domain(db,actor).useMessage({external:message.id,sender:message.from,originalText},file,'whatsapp'));
+      const externalMedia=message.type==='text'?'':message[message.type]?.id;
+      if(message.type!=='text' && !/^\d+$/.test(externalMedia || ''))continue;
+      let result;
+      try {
+        result=db.transaction(()=>domain(db,actor).useMessage({external:message.id,sender:message.from,originalText,
+          externalMedia,mediaType:message.type},undefined,'whatsapp'));
+      } catch(error) {
+        if(error.status===429){queueFull=true;continue;}
+        throw error;
+      }
+      const row=db.record(actor.company,'inbox',result.id);
+      if(row?.status==='new' && externalMedia && attachments.length<2)attachments.push(result.id);
       handled++;
     }
   }
+  await Promise.all(attachments.map((id)=>downloadWhatsAppAttachment(db,actor,id,config,getFile)));
+  check(!queueFull,'صندوق الأرقام غير المعروفة محتاج مراجعة قبل استكمال استقبال الدفعة.',503);
   return handled;
 }
 
@@ -101,7 +129,7 @@ export function localSuggestion(value) {
 }
 
 export async function proposal(input,file,env) {
-  if (!file && !(env.OPENAI_API_KEY && env.OPENAI_EXPENSE_MODEL)) return localSuggestion(input.originalText);
+  if (!file && !(env.OPENAI_API_KEY && env.OPENAI_EXPENSE_MODEL && input.consent === true)) return localSuggestion(input.originalText);
   check(env.OPENAI_API_KEY && env.OPENAI_EXPENSE_MODEL, 'اقتراح الصورة أو الصوت محتاج تفعيل خدمة الاقتراحات. كمّل يدوي.',503);
   check(input.consent === true,'فعّل موافقتك على إرسال الدليل للخدمة قبل طلب الاقتراح.');
   const headers={Authorization:'Bearer '+env.OPENAI_API_KEY};

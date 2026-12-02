@@ -1,11 +1,13 @@
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { database, hash, InputError, matches, passwordHash, requireThat as check, secret, uid } from './db.mjs';
-import { audit, domain, emailAddress, publicPortal } from './domain.mjs';
-import { challenge, evidence, proposal, receiveWhatsApp, whatsappConfig } from './integrations.mjs';
+import { audit, domain, emailAddress, publicPortal, publicPortalMedia } from './domain.mjs';
+import { challenge, downloadWhatsAppAttachment, evidence, proposal, receiveWhatsApp, whatsappConfig } from './integrations.mjs';
 
 const path = (name) => fileURLToPath(new URL('public/'+name,import.meta.url));
+const version=JSON.parse(readFileSync(new URL('package.json',import.meta.url),'utf8')).version;
 const staticFiles = new Map([
   ['/',['index.html','text/html; charset=utf-8']],
   ['/app.mjs',['app.mjs','text/javascript; charset=utf-8']],
@@ -13,6 +15,12 @@ const staticFiles = new Map([
   ['/icon.svg',['icon.svg','image/svg+xml']],
 ]);
 const sessionAge = 12 * 3600;
+function clientIP(req, env) {
+  const direct=req.socket.remoteAddress;
+  const edge=req.headers['x-siteflow-client-ip'];
+  return env.SITEFLOW_TRUST_LOCAL_PROXY==='true' && ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(direct) &&
+    typeof edge==='string' && isIP(edge) ? edge : direct || 'local';
+}
 const baseHeaders = {
   'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY',
   'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex, nofollow',
@@ -23,9 +31,12 @@ function respond(res,status,type,data,extra={}) {
   res.end(data);
 }
 function json(res,status,data,extra) { respond(res,status,'application/json; charset=utf-8',JSON.stringify(data),extra); }
-function cookieValue(req) { return (req.headers.cookie || '').match(/(?:^|;\s*)sf_session=([\w-]{43})(?:;|$)/)?.[1]; }
+function cookieValue(req,secure) {
+  const name=secure?'__Host-sf_session':'sf_session';
+  return (req.headers.cookie || '').split(';').map((v)=>v.trim()).find((v)=>v.startsWith(name+'='))?.slice(name.length+1);
+}
 function sessionCookie(token,secure,maxAge=sessionAge) {
-  return 'sf_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+maxAge+(secure?'; Secure':'');
+  return (secure?'__Host-sf_session':'sf_session')+'='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+maxAge+(secure?'; Secure':'');
 }
 async function body(req, max=11_200_000) {
   check(!req.headers['content-length'] || Number(req.headers['content-length']) <= max,'الطلب أكبر من الحد.',413);
@@ -102,9 +113,24 @@ function exportReport(res,s,kind,search) {
       ['الاحتجاز','','','','',money(cert.retention)],['استرداد دفعة','','','','',money(cert.recovery)],
       ['الصافي','','','','',money(cert.due)]]);
   }
-  check(kind==='ledger','التقرير مش موجود.',404);
+  let movements=s.ledger;
+  if (kind==='period-ledger' || kind==='period-advances') {
+    const closed=s.weeks.find((v)=>v.id===search.get('week'));
+    check(closed,'الأسبوع المقفول مش موجود.',404);
+    const older=s.weeks.find((v)=>v.through<closed.through)?.through || '';
+    movements=movements.filter((e)=>e.posted<=closed.through);
+    if(kind==='period-advances') return downloadCsv(res,kind,[['الفترة لحد','العهدة','المشروع','المستلم','الحالة وقت الإقفال','الرصيد'],
+      ...s.advances.filter((a)=>has(a.project)).flatMap((a)=>{
+        const history=movements.filter((e)=>e.advance===a.id);
+        if(!history.length)return [];
+        const lifecycle=history.find((e)=>['reopen','settle'].includes(e.type));
+        return [[closed.through,a.name,project(a.project),person(a.person),lifecycle?.type==='settle'?'متسوية':'مفتوحة',
+          money(history.reduce((sum,e)=>sum+e.cash,0))]];
+      })]);
+    movements=movements.filter((e)=>e.posted>(closed.from ?? older));
+  } else check(kind==='ledger','التقرير مش موجود.',404);
   return downloadCsv(res,kind,[['المعرف','التاريخ','المشروع','النوع','المستلم','تأثير على العهدة','تكلفة','مستحق الموظف','تحصيل','مرجع'],
-    ...s.ledger.filter((e)=>has(e.project)).map((e)=>[e.id,e.posted,project(e.project),ledgerLabels[e.type] || e.type,person(e.person),
+    ...movements.filter((e)=>has(e.project)).map((e)=>[e.id,e.posted,project(e.project),ledgerLabels[e.type] || e.type,person(e.person),
       money(e.cash),money(e.cost),money(e.owed),money(e.collected),e.note])]);
 }
 
@@ -120,7 +146,7 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
       const url=new URL(req.url,'http://localhost');
       const route=url.pathname;
       const method=req.method;
-      if (method==='GET' && route==='/health') return json(res,200,{ ok:db.get('SELECT 1 AS ok').ok===1,version:'0.1.0' });
+      if (method==='GET' && route==='/health') return json(res,200,{ ok:db.get('SELECT 1 AS ok').ok===1,version });
       if (route==='/api/whatsapp') {
         if (method==='GET') return respond(res,200,'text/plain',challenge(url.searchParams,config));
         check(method==='POST','طريقة الطلب غير مدعومة.',405);
@@ -133,18 +159,14 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
       }
       const portal=route.match(/^\/api\/portal\/([\w-]{43})(?:\/media\/([\w-]+))?$/);
       if (method==='GET' && portal) {
-        const data=publicPortal(db,portal[1]);
-        if (portal[2]) {
-          check(data.photos.some((p)=>p.media.id===portal[2]),'الملف مش متاح.',404);
-          return downloadMedia(res,db.media(data.company,portal[2]));
-        }
-        const { company,...publicData }=data;
-        return json(res,200,publicData);
+        if (portal[2]) return downloadMedia(res,db.transaction(()=>publicPortalMedia(db,portal[1],portal[2]),false));
+        return json(res,200,db.transaction(()=>publicPortal(db,portal[1]),false));
       }
       const staticEntry = staticFiles.get(route) || (/^\/client\/[\w-]{43}$/.test(route) || /^\/join\/[\w-]{43}$/.test(route) ? staticFiles.get('/') : null);
       if (method==='GET' && staticEntry) return respond(res,200,staticEntry[1],readFileSync(path(staticEntry[0])));
-      const token=cookieValue(req);
-      const clientAddress=req.socket.remoteAddress || 'local';
+      const rawToken=cookieValue(req,secure);
+      const token=/^[\w-]{43}$/.test(rawToken || '') ? rawToken : '';
+      const clientAddress=clientIP(req,env);
       const session=(user)=>{
         const next=secret();
         if (token) db.run('DELETE FROM sessions WHERE token=?',hash(token));
@@ -152,16 +174,28 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
         db.run('INSERT INTO sessions VALUES (?,?,?)',hash(next),user.id,Date.now()+sessionAge*1000);
         return sessionCookie(next,secure);
       };
+      const sessionUser=()=>{
+        const user=token && db.get('SELECT u.id,u.name,u.company,u.role FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.token=? AND s.expires>?',
+          hash(token),Date.now());
+        check(user && db.userEnabled(user.company,user.id),'سجّل الدخول عشان تكمل.',401);
+        return user;
+      };
       if (method==='POST' && route==='/api/login') {
         const input=await payload(req,4096);
         const email=emailAddress(input.email);
         const pass=password(input.password);
         throttle(db,'origin:'+clientAddress, production?150:500);
-        throttle(db,'email:'+hash(email),10);
+        const pair='login:'+hash(clientAddress+'|'+email);
+        throttle(db,pair,10);
         const user=db.get('SELECT * FROM users WHERE email=?',email);
         check(await matches(pass,user?.password),'البريد أو كلمة السر مش صحيحين.',401);
-        db.run('DELETE FROM login_limits WHERE key=?','email:'+hash(email));
-        return json(res,200,{ok:true},{'Set-Cookie':session(user)});
+        const cookie=db.transaction(()=>{
+          const latest=db.get('SELECT password FROM users WHERE id=?',user.id);
+          check(latest?.password===user.password && db.userEnabled(user.company,user.id),'البريد أو كلمة السر مش صحيحين.',401);
+          db.run('DELETE FROM login_limits WHERE key=?',pair);
+          return session(user);
+        });
+        return json(res,200,{ok:true},{'Set-Cookie':cookie});
       }
       if (method==='POST' && route==='/api/join') {
         const input=await payload(req,4096);
@@ -177,14 +211,14 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
           const data=JSON.parse(row.data);
           if (data.resetUser) {
             const who=db.lookupUser(row.company,data.resetUser);
-            check(who,'الحساب مش موجود.',404);
+            check(who && db.userEnabled(row.company,who.id),'الحساب مش متاح.',404);
             db.run('UPDATE users SET password=? WHERE id=? AND company=?',credentials,who.id,row.company);
             db.run('DELETE FROM sessions WHERE user_id=?',who.id);
             db.run('DELETE FROM invitations WHERE company=? AND json_extract(data,\'$.resetUser\')=?',row.company,who.id);
             audit(db,who,'passwordReset',null,{role:who.role},who.id);
             return who;
           }
-          check(!db.get('SELECT id FROM users WHERE email=?',data.email),'البريد مستخدم بالفعل.',409);
+          check(!db.get('SELECT id FROM users WHERE email=?',data.email),'تعذّر تفعيل الدعوة. ارجع لمسؤول الاستضافة.',409);
           check(!data.phone || !db.get('SELECT id FROM users WHERE company=? AND phone=?',row.company,data.phone),'الموبايل مربوط بحساب تاني.',409);
           const who={id:uid(),company:row.company,name:data.name};
           db.run('INSERT INTO users VALUES (?,?,?,?,?,?,?)',who.id,row.company,data.email,data.name,data.role,credentials,data.phone || '');
@@ -202,9 +236,7 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
         if (token) db.run('DELETE FROM sessions WHERE token=?',hash(token));
         return json(res,200,{ok:true},{'Set-Cookie':sessionCookie('',secure,0)});
       }
-      const user=token && db.get('SELECT u.id,u.name,u.company,u.role FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.token=? AND s.expires>?',
-        hash(token),Date.now());
-      check(user,'سجّل الدخول عشان تكمل.',401);
+      const user=sessionUser();
       const app=domain(db,user);
       if (method==='GET' && route==='/api/revision') {
         const row=db.get("SELECT id FROM records WHERE company=? AND kind='audit' ORDER BY rowid DESC LIMIT 1",user.company);
@@ -220,12 +252,24 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
         check(['owner','finance','engineer','supervisor'].includes(user.role),'الخدمة غير متاحة.',403);
         throttle(db,'proposal:'+user.id,25);
         const input=await payload(req);
-        return json(res,200,await proposal(input,evidence(input.file),env));
+        const fresh=sessionUser();
+        const aiEnabled=db.record(fresh.company,'preferences','ai')?.enabled === true;
+        if (aiEnabled && input.consent === true && env.OPENAI_API_KEY && env.OPENAI_EXPENSE_MODEL) {
+          throttle(db,'provider:company:'+fresh.company,60);
+          throttle(db,'provider:deployment',180);
+        }
+        return json(res,200,await proposal(input,evidence(input.file),aiEnabled ? env : {}));
+      }
+      if (method==='POST' && route==='/api/whatsapp-media') {
+        const {id}=await payload(req,4096),fresh=sessionUser();
+        check(['owner','finance'].includes(fresh.role),'الصلاحية دي مش متاحة للحساب.',403);
+        throttle(db,'wa-media:'+fresh.company,40);
+        return json(res,200,{ok:await downloadWhatsAppAttachment(db,fresh,id,config)});
       }
       if (method==='POST' && route==='/api/action') {
         const { action,...input }=await payload(req);
         const file=evidence(input.file);
-        const result=db.transaction(()=>app.dispatch(action,input,file));
+        const result=db.transaction(()=>domain(db,sessionUser()).dispatch(action,input,file));
         return json(res,200,result);
       }
       throw new InputError('العنوان مش موجود.',404);

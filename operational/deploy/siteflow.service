@@ -1,0 +1,31 @@
+[Unit]
+Description=SiteFlow operations
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=siteflow
+Group=siteflow
+WorkingDirectory=/opt/siteflow/operational
+EnvironmentFile=/etc/siteflow/siteflow.conf
+Environment=NODE_ENV=production
+Environment=SITEFLOW_DB=/var/lib/siteflow/siteflow.sqlite
+Environment=SITEFLOW_HOST=127.0.0.1
+Environment=PORT=3030
+StateDirectory=siteflow
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node /opt/siteflow/operational/server.mjs
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

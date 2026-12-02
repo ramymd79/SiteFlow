@@ -57,7 +57,7 @@ export async function fixture(env={}) {
  await make('finance','finance@example.test','محاسب الشركة');
  await make('other','other@example.test','مالك الشركة التانية',otherOrg);
  const engineer=(await must(send('engineer','/api/state'))).user;
- const addAdvance=(name,amount)=>must(action('finance','advance',{name,amount,person:engineer.id,project:project.id,note:'إيصال تسليم'}));
+ const addAdvance=(name,amount)=>must(action('finance','advance',{name,amount,person:engineer.id,project:project.id,note:'إيصال تسليم '+name}));
  const captureData=(overrides={})=>({id:uid(),occurred:yesterday(),description:'خامات',category:'خامات',vendor:'المورد',amount:'200.25',
    funding:'advance',originalText:'فاتورة الموقع',file:png,project:project.id,...overrides});
  const formOf=(e,extra={})=>({id:e.id,version:e.version,occurred:e.occurred,amount:(e.amount/100).toFixed(2),description:e.description,category:e.category,

@@ -92,10 +92,10 @@ function render() {
  if(!s)return auth();
  const key=current();
  const panels={home,capture,advances,review,close,projects:company,contracts,portal,whatsapp,audit:()=>card('سجل المراجعة',auditTable(s.audit))};
- root.innerHTML='<div class="shell"><aside class="sidebar"><div class="line"><bdi class="brand">SiteFlow</bdi>'+tool('خروج','logout')+
+ root.innerHTML='<a class="skip" href="#main" data-tool="skip">روح للمحتوى</a><div class="shell"><aside class="sidebar"><div class="line"><bdi class="brand">SiteFlow</bdi>'+tool('خروج','logout')+
   '</div><small>'+h(s.company)+' · '+h(names[s.user.role])+'</small><nav aria-label="أقسام البرنامج">'+tabs().map((k)=>'<a href="#'+k+'"'+
-  (k===key?' aria-current="page"':'')+'>'+screens[k]+'</a>').join('')+'</nav></aside><main class="workspace"><header class="topbar"><div><p class="muted">'+
-  h(s.company)+' · '+h(s.user.name)+'</p><h1>'+screens[key]+'</h1></div>'+tool('حدّث البيانات','refresh')+'</header><div id="flash"></div>'+panels[key]()+'</main></div>';
+  (k===key?' aria-current="page"':'')+'>'+screens[k]+'</a>').join('')+'</nav></aside><main id="main" tabindex="-1" class="workspace"><header class="topbar"><div><p class="muted">'+
+  h(s.company)+' · '+h(s.user.name)+'</p><h1 tabindex="-1">'+screens[key]+'</h1></div>'+tool('حدّث البيانات','refresh')+'</header><div id="flash" aria-live="polite"></div>'+panels[key]()+'</main></div>';
  showFlash();
 }
 function home() {
@@ -125,15 +125,15 @@ function capture() {
   '<p id="draft-state" role="status">'+(draft?'مسودة مسترجعة من الجهاز.':'')+'</p>'+
   form('capture',value('id',captureId)+project(p)+expenseFields({...d,project:p,amountText:d.amount,advance:d.advance||suggested})+
   orig(d.originalText)+attachment()+'<div class="wide">'+tool('ابدأ تسجيل صوت','record')+' <small id="file-state">'+h(draft?.file?.name||'')+'</small></div>'+
-  check('consent','أوافق على إرسال الدليل لخدمة الاقتراح عند الطلب',!!d.consent),
+  (s.aiEnabled?check('consent','أوافق على إرسال الدليل لخدمة الاقتراح عند الطلب',!!d.consent):''),
   btn('إرسال للمشرف','','intent','submit')+btn('حفظ على الخادم','secondary','intent','draft')+tool('احفظ على الجهاز','draft')+tool('اقترح البيانات','proposal')+tool('مسودة جديدة','clear')));
 }
 function reviewCard(e) {
  const d=e.original,keys=entity(e),r=s.user.role;
  let controls='';
- if(r==='engineer'&&['draft','returned_engineer'].includes(e.status))controls=form('review',keys+expenseFields(e),
+ if(r==='engineer'&&['draft','returned_engineer'].includes(e.status))controls=form('review',keys+expenseFields(e)+attachment(),
   btn('إرسال للمشرف','','type','submit')+btn('حفظ التعديل','secondary','type','save'));
- if(r==='supervisor'&&['supervisor','returned_supervisor'].includes(e.status))controls=form('review',keys+expenseFields(e)+note('ملاحظة المشرف'),
+ if(r==='supervisor'&&['supervisor','returned_supervisor'].includes(e.status))controls=form('review',keys+expenseFields(e)+attachment()+note('ملاحظة المشرف'),
   btn('إرسال للمالية','','type','send'))+detail('إرجاع للمهندس',form('review',keys+note('سبب الإرجاع'),btn('إرجاع','danger','type','return')));
  if(finance()){
   controls=detail('سجل التعديلات',auditTable(s.audit.filter((a)=>a.target===e.id)));
@@ -141,13 +141,16 @@ function reviewCard(e) {
    note('سبب الرفض أو الإرجاع'),btn('اعتماد','','type','approve')+btn('إرجاع للمشرف','secondary','type','return')+btn('رفض','danger','type','reject'));
   if(e.status==='approved')controls+=detail('تصحيح مصروف معتمد',form('correct',keys+amount(egp(e.amount))+
    input('description','البيان المصحح',e.description,'required')+note('سبب التصحيح')+check('void','إلغاء وعكس المصروف'),btn('سجّل التصحيح')));
+  if(pending(e)&&e.status!=='finance')controls+=detail('اقفل حركة معلقة بدون خصم',form('cancelPending',keys+note('سبب الإقفال'),btn('اقفل الحركة','danger')));
   if(e.due)controls+=form('reimburse',value('id',e.id)+value('expected',e.due)+note('مرجع السداد أو الرد'),
    btn(e.due>0?'سجّل تعويض المهندس':'سجّل رد التعويض')+' '+money(Math.abs(e.due)));
  }
  return card(e.description,'<div class="line"><p>'+h(pname(e.project))+' · '+h(uname(e.person))+' · '+h(e.occurred)+'</p><strong>'+money(e.amount)+'</strong></div>'+
-  '<p>'+badge(status(e.status))+' '+(e.noReceipt?badge('من غير فاتورة',true):'')+' '+(e.duplicate?badge('مصروف محتمل تكراره',true):'')+'</p>'+
+  '<p>'+badge(status(e.status))+' '+(e.noReceipt?badge('من غير فاتورة',true):'')+' '+(e.duplicate?badge('مصروف محتمل تكراره',true):'')+
+  ' '+(e.late?badge('اتسجل بعد إقفال الفترة',true):'')+'</p>'+
   (e.reason?'<p>سبب غياب الفاتورة · '+h(e.reason)+'</p>':'')+(e.note?'<p class="notice">'+h(e.note)+'</p>':'')+
-  (d.text?'<p>'+h(d.text)+'</p>':'')+media(d.media)+'<p class="muted">المصدر · '+h(names[d.source])+
+  (d.text?'<p>'+h(d.text)+'</p>':'')+media(d.media)+(e.supplements||[]).map((v)=>'<p>دليل إضافي · '+h(v.at.slice(0,10))+'</p>'+media(v.media)).join('')+
+  '<p class="muted">المصدر · '+h(names[d.source])+
   (e.reviewer?' · راجعه '+h(uname(e.reviewer)):'')+'</p>'+controls);
 }
 function review() {
@@ -158,12 +161,21 @@ function review() {
   tasks.map(reviewCard).join('')+(tasks.length?'':card('صندوق المراجعة',empty('مفيش حركات محتاجة قرار منك.')))+
   (others.length?card('الحركات التانية',others.map((e)=>detail(e.description+' · '+status(e.status),reviewCard(e))).join('')):'');
 }
+function reverse(r) {
+  if(!finance()||!['opening','issue','topup','return','receipt'].includes(r.type)||s.ledger.some((e)=>e.reverses===r.id))return '';
+  return detail('عكس القيد',form('reverseEntry',value('id',r.id)+note('سبب التصحيح'),btn('سجّل عكس القيد','danger')));
+}
+function replaceReceipt(r) {
+ if(!s.ledger.some((e)=>e.reverses===r.id)||s.ledger.some((e)=>e.replaces===r.id))return '';
+ return detail('سجّل تحصيل بديل بنفس المرجع',form('receipt',value('project',r.project)+value('replaces',r.id)+amount()+
+  note('سبب التصحيح'),btn('احفظ التحصيل البديل')));
+}
 function advances() {
  const create=finance()&&s.projects.length?card('عهدة جديدة',form('advance',project(filter)+select('person','مستلم العهدة',s.users.map((u)=>[u.id,u.name]))+
-  input('name','اسم العهدة','','required')+amount()+check('opening','رصيد افتتاحي لعهدة قديمة')+note('مرجع التسليم أو الرصيد الافتتاحي'),btn('افتح العهدة'))):'';
+  input('name','اسم العهدة','','required')+amount()+check('opening','رصيد افتتاحي لعهدة قديمة')+note('مرجع فريد للتسليم أو الرصيد الافتتاحي'),btn('افتح العهدة'))):'';
  return create+projectFilter()+scoped(s.advances).map((a)=>card(a.name,'<p>'+h(pname(a.project))+' · '+h(uname(a.person))+' · '+badge(status(a.status))+'</p>'+
   '<p>الرصيد '+money(a.balance)+' · تحت المراجعة '+money(a.pending)+'</p>'+detail('تاريخ العهدة',table(['التاريخ','الحركة','تأثير على الرصيد','المرجع'],
-   a.history.map((r)=>[h(r.posted),h(status(r.type)),money(r.cash),h(r.note)])))+
+   a.history.map((r)=>[h(r.posted),h(status(r.type)),money(r.cash),h(r.note)+(a.status==='open'?reverse(r):'')])))+
   (finance()&&a.status==='open'?detail('تغذية أو رد أو تسوية',form('advanceMove',entity(a)+
    select('type','نوع الحركة',[['topup','تغذية'],['return','رد باقي العهدة'],['settle','تسوية وإغلاق']],'topup','')+
    input('amount','المبلغ بالجنيه، للتغذية أو الرد','','inputmode="decimal"')+note(),btn('احفظ حركة العهدة')))+
@@ -195,9 +207,14 @@ function close() {
    note('سبب المعالجة'),btn('احفظ المعالجة')))).join('')):'')+
   card('إقفال الأسبوع',(s.weeks.length?'<p>آخر إقفال لحد '+h(s.weeks[0].through)+'</p>':'')+
    '<p class="muted">اختار يوم منتهي بعد مراجعة النواقص. التصحيح المالي اللاحق بيتسجل كتعديل جديد.</p>'+
-   form('close',date('through','اقفل لحد يوم','')+note('ملاحظة الإقفال'),btn('اقفل الفترة')))+
+   form('close',date('through','اقفل لحد يوم','')+note('ملاحظة الإقفال'),btn('اقفل الفترة'))+
+   s.weeks.map((w)=>detail('الفترة المقفولة لحد '+w.through,'<p>'+h(w.note)+'</p><div class="actions">'+
+    link('حركات الفترة','/api/export/period-ledger?week='+encodeURIComponent(w.id))+
+    link('أرصدة وقت الإقفال','/api/export/period-advances?week='+encodeURIComponent(w.id))+'</div>')).join(''))+
   card('صرف وتحصيل المشروعات',table(['المشروع','المصروف المعتمد','المتحصل فعليًا'],scoped(s.summaries).map((p)=>[h(p.name),money(p.cost),money(p.collected)]))+
-   (s.projects.length?detail('سجّل تحصيل من عميل',form('receipt',project(filter)+amount()+note('مرجع التحصيل'),btn('احفظ التحصيل'))):''))+
+   (s.projects.length?detail('سجّل تحصيل من عميل',form('receipt',project(filter)+amount()+note('مرجع التحصيل'),btn('احفظ التحصيل'))):'')+
+   detail('حركات التحصيل السابقة',table(['المشروع','التاريخ','المبلغ','المرجع'],scoped(s.ledger).filter((r)=>r.type==='receipt')
+     .map((r)=>[h(pname(r.project)),h(r.posted),money(r.collected),h(r.note)+reverse(r)+replaceReceipt(r)]))))+
   card('مصروفات من غير فاتورة',table(['المشروع','البيان','السبب','المبلغ','الحالة'],nr.map((e)=>[h(pname(e.project)),h(e.description),h(e.reason),money(e.amount),badge(status(e.status))])))+
   card('تصدير الكشوف','<div class="actions">'+[['كشف العهد','advances'],['الحركات المالية','ledger'],['صرف وتحصيل','projects'],['من غير فاتورة','no-receipt']]
    .map(([l,id])=>link(l,'/api/export/'+id+q)).join('')+'</div>');
@@ -207,10 +224,16 @@ function company() {
  return (owner()?card('مشروع جديد',form('project',input('name','اسم المشروع','','required')+input('client','اسم العميل'),btn('أضف المشروع'))):'')+
   card('المشاريع',s.projects.map((p)=>detail(p.name,'<p>'+h(p.client||'لسه اسم العميل مش متسجل.')+'</p>'+
    (owner()?form('members',entity(p)+memberFields(p),btn('احفظ فريق المشروع')):'<p>'+h(p.members.map(uname).join('، '))+'</p>'))).join('')||empty())+
-  card('الفريق',table(['الاسم','الدور','البريد','الموبايل'],s.users.map((u)=>[h(u.name),h(names[u.role]),h(u.email),h(u.phone)]))+
+  card('الفريق',table(['الاسم','الدور','البريد','الموبايل','الحالة'],s.users.map((u)=>[h(u.name),h(names[u.role]),h(u.email),h(u.phone),
+   (u.disabled?badge('متوقف',true):badge('نشط'))+(owner()&&u.role!=='owner'?detail(u.disabled?'شغّل الحساب':'وقّف الحساب',
+   form('accountStatus',value('id',u.id)+value('disabled',u.disabled?'off':'on')+note('السبب'),btn(u.disabled?'إعادة التفعيل':'إيقاف الحساب',u.disabled?'':'danger'))):'')]))+
    (owner()?detail('ادعُ عضو جديد',form('invite',input('name','الاسم','','required')+input('email','البريد الإلكتروني','','type="email" required dir="ltr"')+
     input('phone','الموبايل لربط واتساب','','inputmode="tel" dir="ltr"')+select('role','الدور',[['engineer','مهندس'],['supervisor','مشرف'],['finance','محاسب']],'engineer','')+
-    '<div class="wide checks">'+s.projects.map((p)=>check('projects[]',p.name,false,p.id)).join('')+'</div>',btn('أنشئ رابط الدعوة'))):''));
+    '<div class="wide checks">'+s.projects.map((p)=>check('projects[]',p.name,false,p.id)).join('')+'</div>',btn('أنشئ رابط الدعوة'))):'')+
+   (s.invitations.length?detail('دعوات لسه ما اتفعّلتش',table(['الاسم','البريد','الدور','التحكم'],s.invitations.map((i)=>[
+    h(i.name),h(i.email),h(names[i.role]),form('revokeInvite',value('id',i.id),btn('الغي الدعوة','danger'))]))):''))+
+  (owner()?card('اقتراحات المصروف','<p class="muted">لو خدمة الذكاء متفعلة على الخادم، اختيارك يسمح للفريق يطلب اقتراح بإذن صاحب التسجيل. مسار الإدخال اليدوي متاح دايمًا.</p>'+
+   form('aiSettings',check('enabled','السماح باقتراحات الخدمة الخارجية',s.aiEnabled),btn('احفظ إعداد الاقتراحات'))):'');
 }
 function certificate(c) {
  return table(['البند','الإنجاز','السابق','التراكمي','الحالي'],c.rows.map((r)=>[h(r.name),h(r.percent/100)+'٪',money(r.previous),money(r.cumulative),money(r.current)]))+
@@ -254,10 +277,13 @@ function portal() {
 function whatsapp() {
  const unlinked=(m)=>owner()?form('linkMessage',entity(m)+select('person','المهندس بعد التأكد من الرقم',s.users.filter((u)=>u.role==='engineer'&&(!u.phone||u.phone===m.sender)).map((u)=>[u.id,u.name]))+
   note('سبب الربط أو الاستبعاد'),btn('اربط الرقم')+btn('استبعد من المراجعة','danger','dismiss','on')):empty('مستني المالك يتأكد من رقم المرسل.');
+ const download=(m)=>form('retryWhatsApp',value('id',m.id),btn('حمّل المرفق الأصلي','secondary'));
+ const dismiss=(m)=>detail('استبعد رسالة بسبب',form('dismissMessage',entity(m)+note('سبب الاستبعاد'),btn('استبعد الرسالة','danger')));
  return card('رسايل واتساب للتصنيف',s.inbox.map((m)=>detail(uname(m.person)+' · '+m.created.slice(0,10),'<p>'+h(m.text)+'</p>'+media(m.media)+
   (m.status==='unlinked'?'<p>رقم غير مربوط · <bdi>'+h(m.sender)+'</bdi></p>'+unlinked(m):
+  m.mediaId&&!m.media?'<p class="notice">'+(m.mediaStatus==='failed'?'آخر محاولة لتحميل الأصل ما نجحتش.':'المرفق لسه مستني التحميل.')+'</p>'+download(m)+dismiss(m):
   form('classifyMessage',entity(m)+project(m.project,s.projects.filter((p)=>p.members.includes(m.person)).map((p)=>[p.id,p.name]))+
-   expenseFields({description:m.text.slice(0,400)},false),btn('أرسل للمشرف'))))).join('')||empty())+
+   expenseFields({description:m.text.slice(0,400)},false),btn('أرسل للمشرف'))+dismiss(m)))).join('')||empty())+
   (owner()?card('محاكي واتساب','<p class="muted">الرسالة التجريبية بتروح لصندوق المشرف. استخدم موبايل مهندس مربوط بالشركة.</p>'+
    form('simulator',input('external','معرّف الرسالة',crypto.randomUUID(),'required')+input('sender','موبايل المرسل','','required inputmode="tel" dir="ltr"')+
     project()+expenseFields({},false)+orig()+attachment(),btn('سجّل رسالة محاكاة'))):'');
@@ -296,6 +322,11 @@ async function remember(f,file=f.elements.attachment.files[0]||draft?.file) {
  catch(error){draftStatus('تعذّر حفظ المسودة على الجهاز. سيب الصفحة مفتوحة وجرب تاني.');throw error;}
 }
 function fail(error) {
+ if(error.status===401&&s) {
+  if(recording?.recorder.state==='recording')recording.recorder.stop();
+  s=null;activeUser='';draft=null;captureId=crypto.randomUUID();
+  flash={text:'جلسة الدخول انتهت. ادخل تاني عشان تكمل.',error:true};render();return;
+ }
  alertUser(['TypeError','TimeoutError','AbortError'].includes(error.name)?'الاتصال مش متاح دلوقتي. جرّب تاني لما يرجع النت.':error.message,true);
 }
 root.addEventListener('submit',async(event)=>{
@@ -304,7 +335,11 @@ root.addEventListener('submit',async(event)=>{
  if(recording?.recorder.state==='recording'){alertUser('وقّف التسجيل الأول عشان الصوت يتحفظ.',true);return;}
  const action=f.dataset.action,input=data(f,event.submitter),controls=[...f.querySelectorAll('button')];
  if(action==='search'){query=input.query.trim();render();return;}
- busy=true;flash=null;showFlash();controls.forEach((b)=>b.disabled=true);
+ const confirmAction=['close','cancelPending','reverseEntry','revokeInvite','dismissMessage'].includes(action) ||
+  action==='accountStatus'&&input.disabled==='on' || action==='portal'&&input.revoke==='on' ||
+  action==='advanceMove'&&['settle','reopen'].includes(input.type);
+ if(confirmAction&&!confirm('تأكد من التفاصيل. تنفّذ الإجراء دلوقتي؟'))return;
+ busy=true;flash={text:'جاري الحفظ…'};showFlash();controls.forEach((b)=>b.disabled=true);
  try{
   if(action==='capture'){
    await remember(f).catch(()=>{});
@@ -314,13 +349,15 @@ root.addEventListener('submit',async(event)=>{
   const file=f.elements.attachment?.files[0]||(action==='capture'?draft?.file:null);
   if(file)input.file=await encode(file);
   const authFlow=['login','join'].includes(action);
-  const result=await api(authFlow?'/api/'+action:'/api/action',authFlow?input:{action,...input});
+  const result=await api(authFlow?'/api/'+action:action==='retryWhatsApp'?'/api/whatsapp-media':'/api/action',
+   authFlow||action==='retryWhatsApp'?input:{action,...input});
   if(action==='capture'){
    await saveDraft(null).catch(()=>{});draft=null;captureId=crypto.randomUUID();
   }
   if(action==='join')history.replaceState(null,'','/');
   const url=result?.token?location.origin+(action==='portal'?'/client/':'/join/')+result.token:'';
-  flash={url,text:result?.repeated?'الرسالة دي متسجلة قبل كده.':url?'الرابط جاهز. انسخه وابعته للشخص المقصود.':
+  flash={url,error:action==='retryWhatsApp'&&!result?.ok,text:action==='retryWhatsApp'&&!result?.ok?'المرفق ما اتحمّلش. راجع حالة الربط أو صلاحية المرفق.':
+   result?.repeated?'الرسالة دي متسجلة قبل كده.':url?'الرابط جاهز. انسخه وابعته للشخص المقصود.':
    action==='capture'?(result?.status==='draft'?'المسودة اتحفظت على الخادم.':'المصروف وصل لصندوق المشرف.'):'اتحفظ بنجاح.'};
   try{await state();render();}catch{showFlash();}
  }catch(err){fail(err);if(action==='capture')draftStatus('الإرسال ما اتأكدش. جرّب تاني بعد ما تراجع حفظ المسودة.');}
@@ -370,6 +407,7 @@ root.addEventListener('click',async(event)=>{
  const button=event.target.closest('[data-tool]');if(!button||busy)return;
  const op=button.dataset.tool,f=button.closest('form');
  try{
+  if(op==='skip'){event.preventDefault();document.querySelector('#main')?.focus();return;}
   if(op==='logout'){
    if(recording?.recorder.state==='recording'){alertUser('وقّف التسجيل قبل الخروج.',true);return;}
    await api('/api/logout',{});s=null;activeUser='';flash=null;draft=null;render();return;
@@ -385,8 +423,9 @@ root.addEventListener('click',async(event)=>{
   }
   if(op==='proposal'){
    button.disabled=true;
+   const consent=f.elements.consent?.checked===true;
    const result=await api('/api/proposal',{originalText:f.elements.originalText.value,
-    file:await encode(f.elements.attachment.files[0]||draft?.file),consent:f.elements.consent.checked});
+    file:consent?await encode(f.elements.attachment.files[0]||draft?.file):undefined,consent});
    for(const k of ['amount','description','category'])if(result[k])f.elements[k].value=result[k];
    alertUser('البيانات ظهرت كاقتراح. راجعها قبل الإرسال.');
    await remember(f);
@@ -397,6 +436,7 @@ root.addEventListener('click',async(event)=>{
 window.addEventListener('hashchange',()=>{if(s){
  if(recording?.recorder.state==='recording')recording.recorder.stop();
  filter='';query='';flash=null;render();
+ document.querySelector('#main h1')?.focus({preventScroll:true});
 }});
 setInterval(async()=>{
  if(!s||busy||document.hidden||!navigator.onLine||!['home','audit'].includes(current()))return;
@@ -406,7 +446,7 @@ setInterval(async()=>{
   if(revision===old.revision||s!==old||busy||!['home','audit'].includes(current()))return;
   const updated=await api('/api/state');
   if(s===old&&!busy&&['home','audit'].includes(current())){s=updated;render();}
- }catch{/* The manual refresh still reports connection errors. */}
+ }catch(error){if(error.status===401&&s===old)fail(error);}
 },15000);
 window.addEventListener('offline',()=>alertUser('النت فصل. تقدر تحفظ مسودة المصروف على الجهاز.',true));
 window.addEventListener('online',()=>alertUser('النت رجع. تقدر تبعت المسودة أو تحدّث البيانات.'));

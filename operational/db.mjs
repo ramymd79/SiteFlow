@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE TABLE IF NOT EXISTS login_limits (
   key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL
 ) STRICT;
+CREATE INDEX IF NOT EXISTS records_kind_id ON records(kind,id);
 CREATE TRIGGER IF NOT EXISTS immutable_records_update BEFORE UPDATE ON records
 WHEN OLD.kind IN ('ledger','audit','week','message','certificate')
 BEGIN SELECT RAISE(ABORT, 'immutable record'); END;
@@ -103,6 +104,10 @@ export function database(path = process.env.SITEFLOW_DB || 'data/siteflow.sqlite
     },
     lookupUser(company, id) {
       return get('SELECT id,company,name,email,role,phone FROM users WHERE company=? AND id=?', company, id);
+    },
+    userEnabled(company, id) {
+      return get("SELECT 1 AS disabled FROM records WHERE company=? AND kind='accountStatus' AND id=? AND json_extract(data,'$.disabled')=1",
+        company,id) === undefined;
     },
     saveMedia(company, file) {
       const id = uid();
