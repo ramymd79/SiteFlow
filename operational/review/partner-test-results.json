@@ -1,0 +1,157 @@
+{
+  "full": {
+    "version": "0.2.2",
+    "steps": [
+      "All owner screens at 1440 and 320 px; type, colors, navigation and known balances checked",
+      "Six financial CSV downloads and actual certificate CSV; client link shows only chosen content",
+      "Company and project isolation, private original evidence, secure owner sessions",
+      "Both owners wrote independent actions within the same company; both actors and project names visible in audit",
+      "Issue, top-up, return for correction, send, preserve attachment, approve, return cash, settle and close",
+      "WhatsApp simulator uses real review inbox"
+    ],
+    "loads": [
+      {
+        "role": "owner",
+        "width": 1440,
+        "loginVisibleMs": 1092,
+        "ttfb": 420,
+        "dom": 846
+      },
+      {
+        "role": "partner",
+        "width": 320,
+        "loginVisibleMs": 824,
+        "ttfb": 305,
+        "dom": 576
+      },
+      {
+        "role": "owner",
+        "width": 1440,
+        "loginVisibleMs": 1013,
+        "ttfb": 331,
+        "dom": 777
+      },
+      {
+        "role": "partner",
+        "width": 390,
+        "loginVisibleMs": 905,
+        "ttfb": 313,
+        "dom": 576
+      },
+      {
+        "role": "engineer",
+        "width": 390,
+        "loginVisibleMs": 863,
+        "ttfb": 302,
+        "dom": 633
+      },
+      {
+        "role": "supervisor",
+        "width": 1440,
+        "loginVisibleMs": 978,
+        "ttfb": 290,
+        "dom": 738
+      },
+      {
+        "role": "finance",
+        "width": 1440,
+        "loginVisibleMs": 1043,
+        "ttfb": 361,
+        "dom": 800
+      }
+    ],
+    "actions": [
+      {
+        "button": "أضف المشروع",
+        "ms": 487,
+        "code": 200
+      },
+      {
+        "button": "أضف المشروع",
+        "ms": 361,
+        "code": 200
+      },
+      {
+        "button": "افتح العهدة",
+        "ms": 378,
+        "code": 200
+      },
+      {
+        "button": "احفظ حركة العهدة",
+        "ms": 379,
+        "code": 200
+      },
+      {
+        "button": "إرسال للمشرف",
+        "ms": 358,
+        "code": 200
+      },
+      {
+        "button": "إرجاع",
+        "ms": 384,
+        "code": 200
+      },
+      {
+        "button": "إرسال للمشرف",
+        "ms": 343,
+        "code": 200
+      },
+      {
+        "button": "إرسال للمالية",
+        "ms": 374,
+        "code": 200
+      },
+      {
+        "button": "اعتماد",
+        "ms": 377,
+        "code": 200
+      },
+      {
+        "button": "احفظ حركة العهدة",
+        "ms": 388,
+        "code": 200
+      },
+      {
+        "button": "احفظ حركة العهدة",
+        "ms": 395,
+        "code": 200
+      },
+      {
+        "button": "اقفل الفترة",
+        "ms": 363,
+        "code": 200
+      },
+      {
+        "button": "سجّل رسالة محاكاة",
+        "ms": 393,
+        "code": 200
+      }
+    ],
+    "errors": []
+  },
+  "readOnly": {
+    "version": "0.2.2",
+    "steps": [
+      "All owner screens at 1440 and 320 px; type, colors, navigation and known balances checked",
+      "Six financial CSV downloads and actual certificate CSV; client link shows only chosen content"
+    ],
+    "loads": [
+      {
+        "role": "owner",
+        "width": 1440,
+        "loginVisibleMs": 906,
+        "ttfb": 368,
+        "dom": 640
+      },
+      {
+        "role": "partner",
+        "width": 320,
+        "loginVisibleMs": 974,
+        "ttfb": 305,
+        "dom": 731
+      }
+    ],
+    "actions": [],
+    "errors": []
+  }
+}
