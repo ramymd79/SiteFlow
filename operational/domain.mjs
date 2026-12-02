@@ -23,7 +23,8 @@ export function decimal(value, digits = 2, { zero = false, cap = 999_999_999_999
   return amount;
 }
 export function phoneNumber(value) {
-  const p = text(value, 40, false).replace(/[\s()-]/g, '').replace(/^\+/, '').replace(/^00/, '');
+  const p = text(value, 40, false).replace(/[٠-٩۰-۹]/g,(d)=>String(d.charCodeAt(0)%16))
+    .replace(/[\s()-]/g, '').replace(/^\+/, '').replace(/^00/, '');
   if (!p) return '';
   const international = p.startsWith('01') && p.length === 11 ? '2' + p : p;
   check(/^[1-9][0-9]{7,14}$/.test(international), 'اكتب رقم موبايل صحيح.');

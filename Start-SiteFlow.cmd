@@ -1,3 +1,7 @@
 @echo off
 cd /d "%~dp0"
-node scripts\runtime.mjs
+if exist "%~dp0private\runtime\tools\node24\node.exe" (
+  "%~dp0private\runtime\tools\node24\node.exe" "scripts\runtime.mjs"
+) else (
+  node "scripts\runtime.mjs"
+)

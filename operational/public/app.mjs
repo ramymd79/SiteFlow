@@ -8,6 +8,11 @@ const screens = {home:'ملخص العهد',capture:'سجّل مصروف',advanc
 const h=(x)=>String(x??'').replace(/[&<>"']/g,(m)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const status=(x)=>names[x+'_status']||names[x]||x;
 const number=new Intl.NumberFormat('en-EG',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cairoClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function localTime(value){
+ const parts=Object.fromEntries(cairoClock.formatToParts(new Date(value)).map(p=>[p.type,p.value]));
+ return parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute;
+}
 const money=(c)=>'<bdi class="money">'+number.format((c||0)/100)+'</bdi> جنيه';
 const egp=(c)=>c==null?'':(c/100).toFixed(2);
 const ltr=(value)=>'\u2066'+value+'\u2069';
@@ -37,7 +42,7 @@ const entity=(e)=>value('id',e.id)+value('version',e.version);
 const media=(m,url='/api/media/'+encodeURIComponent(m?.id||''))=>!m?'':(m.mime.startsWith('image/')?'<img loading="lazy" class="evidence" alt="'+h(m.name)+'" src="'+h(url)+'">':
  m.mime.startsWith('audio/')?'<audio controls preload="none" src="'+h(url)+'"></audio>':'')+
  '<p><a href="'+h(url)+'" target="_blank" rel="noopener">افتح الأصل · '+h(m.name)+'</a></p>';
-let s,filter='',query='',flash,busy=false,draft,activeUser='',captureId=crypto.randomUUID(),draftQueue=Promise.resolve(),recording;
+let s,filter='',query='',flash,busy=false,draft,activeUser='',captureId=crypto.randomUUID(),draftQueue=Promise.resolve(),recording,recordingPending=false;
 const finance=()=>['owner','finance'].includes(s.user.role);
 const owner=()=>s.user.role==='owner';
 const pname=(id)=>s.projects.find((p)=>p.id===id)?.name||'مشروع';
@@ -57,9 +62,13 @@ function showFlash() {
  (flash.url?'<p><a target="_blank" rel="noopener" href="'+h(flash.url)+'">'+h(flash.url)+'</a></p>'+tool('انسخ الرابط','copy'):'')+'</div>':'';
 }
 async function api(path,data) {
- const res=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(20000),...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});
- const result=await res.json();
- if(!res.ok)throw Object.assign(new Error(result.error+(res.status===500?' · '+result.requestId:'')),{status:res.status});
+ const tunnelHeaders=/\.(?:ngrok-free\.(?:app|dev)|ngrok\.(?:app|dev|io))$/.test(location.hostname)?{'ngrok-skip-browser-warning':'1'}:{};
+ const res=await fetch(path,{headers:tunnelHeaders,cache:'no-store',signal:AbortSignal.timeout(20000),...(data===undefined?{}:{method:'POST',headers:{...tunnelHeaders,'Content-Type':'application/json'},body:JSON.stringify(data)})});
+ let result;
+ try{result=await res.json();}
+ catch{throw Object.assign(new Error('البرنامج مش متاح دلوقتي. جرّب تاني بعد شوية.'),{status:res.ok?502:res.status});}
+ if(result!==null&&(typeof result!=='object'||Array.isArray(result)))throw new Error('البرنامج مش متاح دلوقتي. جرّب تاني بعد شوية.');
+ if(!res.ok)throw Object.assign(new Error((result?.error||'البرنامج مش متاح دلوقتي. جرّب تاني بعد شوية.')+(res.status===500&&result?.requestId?' · '+result.requestId:'')),{status:res.status});
  return result;
 }
 function device(mode,fn) {
@@ -218,7 +227,7 @@ function auditTable(rows) {
  name:'الاسم',client:'العميل',project:'المشروع',role:'الدور',disabled:'الحساب متوقف',enabled:'مفعّل'};
  const display=(k,v)=>v==null?'—':(['amount','cash','paid','delta'].includes(k)?money(v):k==='status'?h(status(v)):k==='advance'?h(s.advances.find((a)=>a.id===v)?.name||v):
   k==='funding'?h(v==='personal'?'شخصي':'عهدة'):k==='project'?h(pname(v)):k==='role'?h(names[v]||v):typeof v==='boolean'?(v?'أيوه':'لأ'):h(v));
- return table(['المستخدم','الوقت','الحركة','التغيير'],rows.map((a)=>[h(a.actorName),h(a.at.slice(0,16).replace('T',' ')),h(auditNames[a.action]||names[a.action]||a.action),
+ return table(['المستخدم','الوقت (القاهرة)','الحركة','التغيير'],rows.map((a)=>[h(a.actorName),'<bdi>'+h(localTime(a.at))+'</bdi>',h(auditNames[a.action]||names[a.action]||a.action),
   detail('تفاصيل',table(['الخانة','قبل','بعد'],Object.keys(fields).filter((k)=>a.before?.[k]!==a.after?.[k]).map((k)=>[
    h(fields[k]),display(k,a.before?.[k]),display(k,a.after?.[k])]),'الإجراء محفوظ في السجل.'))]));
 }
@@ -308,7 +317,7 @@ function whatsapp() {
   note('سبب الربط أو الاستبعاد'),btn('اربط الرقم')+btn('استبعد من المراجعة','danger','dismiss','on')):empty('مستني المالك يتأكد من رقم المرسل.');
  const download=(m)=>form('retryWhatsApp',value('id',m.id),btn('حمّل المرفق الأصلي','secondary'));
  const dismiss=(m)=>detail('استبعد رسالة بسبب',form('dismissMessage',entity(m)+note('سبب الاستبعاد'),btn('استبعد الرسالة','danger')));
- const inbox=s.inbox.map((m)=>detail(uname(m.person)+' · '+m.created.slice(0,10),'<p>'+h(m.text)+'</p>'+media(m.media)+
+ const inbox=s.inbox.map((m)=>detail(uname(m.person)+' · '+localTime(m.created).slice(0,10),'<p>'+h(m.text)+'</p>'+media(m.media)+
   (m.status==='unlinked'?'<p>رقم غير مربوط · <bdi>'+h(m.sender)+'</bdi></p>'+unlinked(m):
   m.mediaId&&!m.media?'<p class="notice">'+(m.mediaStatus==='failed'?'آخر محاولة لتحميل الأصل ما نجحتش.':'المرفق لسه مستني التحميل.')+'</p>'+download(m)+dismiss(m):
   form('classifyMessage',entity(m)+project(m.project,s.projects.filter((p)=>p.members.includes(m.person)).map((p)=>[p.id,p.name]))+
@@ -345,6 +354,19 @@ async function encode(file) {
   const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(r.error);r.readAsDataURL(file);
  });
  return {mime:file.type,name:file.name,content};
+}
+function hasUnsavedForms() {
+ return [...root.querySelectorAll('form[data-action]')].filter(f=>!['capture','search'].includes(f.dataset.action)).some(f=>
+  [...f.elements].some(el=>{
+   if(!el.name||['hidden','submit','button'].includes(el.type))return false;
+   if(el.type==='file')return el.files.length>0;
+   if(['checkbox','radio'].includes(el.type))return el.checked!==el.defaultChecked;
+   if(el.tagName==='SELECT'){
+    const initial=[...el.options].findIndex(option=>option.defaultSelected);
+    return el.selectedIndex!==(initial<0?0:initial);
+   }
+   return el.value!==el.defaultValue;
+  }));
 }
 function draftStatus(text) {const target=document.querySelector('#draft-state');if(target)target.textContent=text;}
 async function remember(f,file=f.elements.attachment.files[0]||draft?.file) {
@@ -426,15 +448,21 @@ root.addEventListener('change',(event)=>{
 });
 async function record(f,btn){
  if(recording?.recorder.state==='recording'){recording.recorder.stop();return;}
+ if(recordingPending)return;
  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw new Error('التسجيل المباشر مش متاح. ارفع ملف صوت.');
  const mime=['audio/webm','audio/mp4','audio/ogg'].find((v)=>MediaRecorder.isTypeSupported(v));
  if(!mime)throw new Error('صيغة التسجيل مش مدعومة. ارفع ملف صوت.');
- const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+ const user=activeUser;
+ let stream;
+ recordingPending=true;btn.disabled=true;
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+ catch(error){throw new Error(error.name==='NotAllowedError'?'اسمح باستخدام الميكروفون أو ارفع ملف صوت.':'الميكروفون مش متاح دلوقتي. راجع توصيله أو ارفع ملف صوت.');}
+ finally{recordingPending=false;if(btn.isConnected)btn.disabled=false;}
+ if(user!==activeUser||!f.isConnected||current()!=='capture'){stream.getTracks().forEach(track=>track.stop());return;}
  let recorder;try{recorder=new MediaRecorder(stream,{mimeType:mime});}
  catch(error){stream.getTracks().forEach((track)=>track.stop());throw error;}
  const chunks=[];
  const timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},90000);
- const user=activeUser;
  recording={recorder};
  recorder.ondataavailable=(e)=>{if(e.data.size)chunks.push(e.data);};
  recorder.onstop=()=>{
@@ -459,7 +487,7 @@ root.addEventListener('click',async(event)=>{
    if(recording?.recorder.state==='recording'){alertUser('وقّف التسجيل قبل الخروج.',true);return;}
    await api('/api/logout',{});s=null;activeUser='';flash=null;draft=null;render();return;
   }
-  if(op==='refresh'){if(recording?.recorder.state==='recording')return;await state();flash={text:'اتحدثت البيانات.'};render();return;}
+  if(op==='refresh'){if(recording?.recorder.state==='recording')return;if(hasUnsavedForms()&&!confirm('التحديث هيمسح التعديلات اللي لسه ما اتحفظتش. تكمل؟'))return;await state();flash={text:'اتحدثت البيانات.'};render();return;}
   if(op==='copy'){await navigator.clipboard.writeText(flash.url);button.textContent='اتنسخ';return;}
   if(op==='record'){await record(f,button);return;}
   if(op==='draft'){await remember(f);return;}
@@ -482,6 +510,11 @@ root.addEventListener('click',async(event)=>{
   }
  }catch(error){fail(error);}
  finally{button.disabled=false;}
+});
+window.addEventListener('beforeunload',event=>{if(hasUnsavedForms()){event.preventDefault();event.returnValue='';}});
+root.addEventListener('click',event=>{
+ const destination=event.target.closest('nav a[href^="#"]');
+ if(destination&&s&&destination.hash!==location.hash&&hasUnsavedForms()&&!confirm('فيه تعديلات لسه ما اتحفظتش. تسيب الصفحة؟'))event.preventDefault();
 });
 window.addEventListener('hashchange',()=>{if(s){
  if(recording?.recorder.state==='recording')recording.recorder.stop();

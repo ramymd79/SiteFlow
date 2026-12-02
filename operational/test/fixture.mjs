@@ -28,7 +28,7 @@ export async function fixture(env={}) {
  const url='http://127.0.0.1:'+server.address().port;
  const clients={};
  async function request(route,body,cookie,headers={}) {
-  const result=await fetch(url+route,{headers:{ Origin:url,...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers },
+  const result=await fetch(url+route,{headers:{ Origin:env.SITEFLOW_ORIGIN || url,...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers },
    ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
   const type=result.headers.get('content-type');
   const data=type?.startsWith('application/json')?await result.json():Buffer.from(await result.arrayBuffer());

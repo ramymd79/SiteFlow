@@ -143,6 +143,7 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
     'Production requires SITEFLOW_ORIGIN (HTTPS) and SITEFLOW_DB on persistent storage.');
   const secure=production || env.SITEFLOW_ORIGIN?.startsWith('https:');
   const config=whatsappConfig(env);
+  const assets=production?new Map([...staticFiles.values()].map(([name])=>[name,readFileSync(path(name))])):null;
   db.acquireServerLease();
   const server=createServer(async (req,res)=>{
     const requestId=uid();
@@ -167,7 +168,7 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
         return json(res,200,db.transaction(()=>publicPortal(db,portal[1]),false));
       }
       const staticEntry = staticFiles.get(route) || (/^\/client\/[\w-]{43}$/.test(route) || /^\/join\/[\w-]{43}$/.test(route) ? staticFiles.get('/') : null);
-      if (method==='GET' && staticEntry) return respond(res,200,staticEntry[1],readFileSync(path(staticEntry[0])));
+      if (method==='GET' && staticEntry) return respond(res,200,staticEntry[1],assets?.get(staticEntry[0]) ?? readFileSync(path(staticEntry[0])));
       const rawToken=cookieValue(req,secure);
       const token=/^[\w-]{43}$/.test(rawToken || '') ? rawToken : '';
       const clientAddress=clientIP(req,env);

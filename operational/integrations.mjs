@@ -122,7 +122,10 @@ export async function receiveWhatsApp(db, raw, signature, config, getFile=fetchM
 export function localSuggestion(value) {
   const original = String(value || '').trim().slice(0,6000);
   const normalized = original.replace(/[٠-٩۰-۹]/g,(d)=>String(d.charCodeAt(0)%16)).replaceAll('٫','.');
-  const amount = normalized.match(/(?:^|[^\d])([0-9]{1,9}(?:\.[0-9]{1,2})?)\s*(?:جنيه|جنيهًا|ج\.م|EGP)/i)?.[1] || '';
+  const candidate = normalized.match(/(?:^|[^\d.,٬+\-])([+\-]?\d[\d.,٬]*)\s*(?:جنيه|جنيهًا|ج\.م|EGP)/i)?.[1] || '';
+  const valid = /^\d{1,9}(?:\.\d{1,2})?$/.test(candidate) || /^\d{1,3}(?:[,٬]\d{3})+(?:\.\d{1,2})?$/.test(candidate);
+  const compact = candidate.replace(/[,٬]/g,'');
+  const amount = valid && /^\d{1,9}(?:\.\d{1,2})?$/.test(compact) ? compact : '';
   const picks = [/مواصلات|تاكسي|بنزين/,/يومية|عمال|مصنعية/,/دهان|أسمنت|مسامير|خامات|بلاط/];
   const category = ['مواصلات','مصنعية','خامات'][picks.findIndex((p)=>p.test(original))] || '';
   return { amount,description:original.slice(0,400),category,method:'local' };

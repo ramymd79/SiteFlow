@@ -52,7 +52,7 @@ export function edge(handler,origin) {
 }
 export function record(config,extra={}) {
   writeFileSync(config.stateFile,JSON.stringify({origin:config.origin,
-    database:realpathSync(config.dbFile),port:config.port,pid:process.pid,source:root,
+    database:realpathSync(config.dbFile),port:config.port,pid:process.pid,source:root,nodeVersion:process.version,executable:process.execPath,
     publicPort:config.publicPort,tunnelPid:config.tunnelPid,relayPid:config.relayPid,
     started:new Date().toISOString(),...extra},null,2),{mode:0o600});
 }

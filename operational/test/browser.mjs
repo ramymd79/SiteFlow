@@ -16,6 +16,17 @@ try {
   const context=await browser.newContext(mobile?{viewport:{width:typeof mobile==='number'?mobile:390,height:844},
    ...(browserType.name()==='firefox'?{}:{isMobile:true,hasTouch:true})}:{viewport:{width:1440,height:940}});
   contexts.push(context);
+  if(process.env.SITEFLOW_GENERATED_AUDIO==='true'&&chromium)await context.addInitScript(()=>{
+   if(!navigator.mediaDevices)return;
+   navigator.mediaDevices.getUserMedia=async()=>{
+    const audio=new AudioContext(),destination=audio.createMediaStreamDestination(),oscillator=audio.createOscillator();
+    oscillator.connect(destination);oscillator.start();
+    for(const track of destination.stream.getTracks()){
+     const stop=track.stop.bind(track);track.stop=()=>{stop();void audio.close();};
+    }
+    return destination.stream;
+   };
+  });
   const page=await context.newPage();
   page.on('dialog',(dialog)=>dialog.accept());
   page.on('pageerror',(err)=>errors.push(err.message));
