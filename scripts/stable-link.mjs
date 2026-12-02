@@ -10,7 +10,12 @@ const privateRoot=resolve(root,'private/runtime');
 const binary=resolve(privateRoot,'tools/ngrok/ngrok.exe');
 const configFile=resolve(privateRoot,'ngrok-agent.yml');
 const stateFile=resolve(privateRoot,'stable-link-current.json');
-if(!existsSync(binary)||!existsSync(resolve(privateRoot,'ngrok-secret/authtoken.dpapi')))throw new Error('Run Add-ngrok-Token.cmd first.');
+const startup=process.argv.includes('--windows-startup');
+const assignedOrigin=startup?
+ JSON.parse(readFileSync(resolve(privateRoot,'windows-startup/settings.json'),'utf8')).origin:null;
+const assignedDomain=/^https:\/\/[a-z0-9-]+\.ngrok-free\.(?:dev|app)$/;
+if(startup&&!assignedDomain.test(assignedOrigin))throw new Error('SiteFlow startup requires its existing free ngrok domain.');
+if(!existsSync(binary)||!existsSync(resolve(privateRoot,startup?'windows-startup/authtoken.dpapi':'ngrok-secret/authtoken.dpapi')))throw new Error('Run Add-ngrok-Token.cmd first.');
 if(existsSync(stateFile)){
  const old=JSON.parse(readFileSync(stateFile,'utf8'));
  if(Number.isInteger(old.pid)){try{process.kill(old.pid,0);throw new Error('SiteFlow stable link is already running.');}catch(error){if(error.code!=='ESRCH')throw error;}}
@@ -22,23 +27,28 @@ const port=proxy.address().port;
 mkdirSync(resolve(privateRoot,'logs'),{recursive:true});
 writeFileSync(configFile,['version: 3','agent:','  web_addr: false','  remote_management: false','  update_check: false',''].join(String.fromCharCode(10)),{mode:0o600});
 let tokenBytes;
-try{tokenBytes=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',resolve(root,'scripts/read-ngrok-token.ps1')],{windowsHide:true,stdio:['ignore','pipe','pipe'],maxBuffer:4096});}
+try{tokenBytes=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',resolve(root,'scripts/read-ngrok-token.ps1'),...(startup?['-Startup']:[])],{windowsHide:true,stdio:['ignore','pipe','pipe'],maxBuffer:4096});}
 catch{console.error('Unable to load the protected key for this Windows user. Run Add-ngrok-Token.cmd again.');proxy.close();process.exit(1);}
 let token=tokenBytes.toString('utf8').trim();tokenBytes.fill(0);
 if(!/^[A-Za-z0-9_+./=-]{20,256}$/.test(token))throw new Error('Invalid saved ngrok key. Run Add-ngrok-Token.cmd again.');
 const env={};for(const key of ['SystemRoot','WINDIR','PATH','TEMP','TMP'])if(process.env[key])env[key]=process.env[key];
 Object.assign(env,{NGROK_AUTHTOKEN:token,USERPROFILE:privateRoot,HOME:privateRoot});
 const redactions=[token,...token.split('_').filter(part=>part.length>=8)];
-agent=spawn(binary,['http','http://127.0.0.1:'+port,'--config',configFile,'--inspect=false','--log=stdout','--log-format=json'],
+agent=spawn(binary,['http','http://127.0.0.1:'+port,'--config',configFile,'--inspect=false','--log=stdout','--log-format=json',...(assignedOrigin?['--url',assignedOrigin]:[])],
  {cwd:privateRoot,windowsHide:true,env,stdio:['ignore','pipe','pipe']});
 delete env.NGROK_AUTHTOKEN;token=null;
 let logBuffer='';
 function recordLine(raw){
  const line=redactions.reduce((value,key)=>value.split(key).join('[redacted]'),raw);
  appendFileSync(resolve(privateRoot,'logs/ngrok.log'),line,{mode:0o600});
- const match=line.match(/https:\/\/[a-z0-9-]+\.(?:ngrok-free\.(?:app|dev)|ngrok\.(?:app|dev|io))\b/);
- if(match&&!origin){
-  origin=match[0];
+ let entry;
+ try{entry=JSON.parse(line);}catch{return;}
+ if(entry.msg==='started tunnel'&&!origin){
+  if((assignedOrigin&&entry.url!==assignedOrigin)||
+     !/^https:\/\/[a-z0-9-]+\.(?:ngrok-free\.(?:app|dev)|ngrok\.(?:app|dev|io))$/.test(entry.url)){
+   console.error('ngrok did not start the expected SiteFlow endpoint.');stop(1);return;
+  }
+  origin=entry.url;
   writeFileSync(stateFile,JSON.stringify({origin,pid:process.pid,agentPid:agent.pid,port,backendPort:runtime.port,
    backendOrigin:runtime.origin,started:new Date().toISOString(),inspect:false},null,2),{mode:0o600});
   console.log('SiteFlow stable link ready: '+origin);
