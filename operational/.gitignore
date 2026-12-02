@@ -1,0 +1,13 @@
+data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.bak
+*.age
+.env
+.env.*
+!.env.example
+deploy/siteflow.conf
+test-results/
+playwright-report/
