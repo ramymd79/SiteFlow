@@ -1,7 +1,8 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { acquireServerLease } from './server-lease.mjs';
 import { dirname, resolve } from 'node:path';
 
 const derive = promisify(scrypt);
@@ -76,9 +77,20 @@ export function database(path = process.env.SITEFLOW_DB || 'data/siteflow.sqlite
   const all = (sql, ...args) => stmt(sql).all(...args);
   const run = (sql, ...args) => stmt(sql).run(...args);
   const decode = (row) => row && { ...JSON.parse(row.data), id: row.id, version: row.version };
+  let releaseLease;
+  let closed=false;
   return {
     db, all, get, run,
-    close: () => db.close(),
+    file: path === ':memory:' ? path : realpathSync(path),
+    acquireServerLease() {
+      if (releaseLease) throw new Error('SiteFlow: this database already has a server.');
+      releaseLease=acquireServerLease(path);
+    },
+    close() {
+      if (closed) return;
+      db.close(); closed=true;
+      releaseLease?.(); releaseLease=undefined;
+    },
     backup: (dest) => backup(db, dest),
     transaction(work, write = true) {
       db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');

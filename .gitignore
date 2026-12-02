@@ -11,3 +11,14 @@ web/out/
 Thumbs.db
 .vscode/
 .idea/
+
+# Private operation and migration archives never enter the public repository.
+/private/
+/.planning/
+/siteflow_project_starter/
+/siteflow_project_starter.zip
+*.server.lock
+*.log
+
+# Imported local research archive is preserved without publishing it.
+/research/

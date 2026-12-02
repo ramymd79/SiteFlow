@@ -143,6 +143,7 @@ export function createApp({ db=database(), env=process.env, origin } = {}) {
     'Production requires SITEFLOW_ORIGIN (HTTPS) and SITEFLOW_DB on persistent storage.');
   const secure=production || env.SITEFLOW_ORIGIN?.startsWith('https:');
   const config=whatsappConfig(env);
+  db.acquireServerLease();
   const server=createServer(async (req,res)=>{
     const requestId=uid();
     try {

@@ -1,4 +1,6 @@
-# SiteFlow — Project Starter
+# SiteFlow
+
+المسار الأساسي على الجهاز: `E:/SiteFlow`. راجع [التطوير](DEVELOPMENT.md) و[التشغيل بعد النقل](MIGRATION.md). ابدأ التشغيل الحالي من `Start-SiteFlow.cmd` عند توقف الخادم، وافحص حالته بالأمر `node scripts/status.mjs`.
 
 دليل نسخة تشغيل الشركات بقاعدة بيانات مشتركة موجود في [تشغيل SiteFlow](operational/README.md). التفاصيل تحت تخص الواجهة التجريبية القديمة.
 
